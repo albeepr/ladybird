@@ -198,6 +198,8 @@ private:
     virtual void view_set_next_history_visit_transition(u64 view_id, WebView::HistoryVisitTransition transition) override;
     virtual void view_reload(u64 view_id, WebView::BypassCache bypass_cache) override;
     virtual void view_stop_loading(u64 view_id) override;
+    // Lockedemus: fill password.
+    virtual void view_run_javascript(u64 view_id, String source) override;
     virtual void view_undo(u64 view_id) override;
     virtual void view_redo(u64 view_id) override;
     virtual void view_cut_selection(u64 view_id) override;

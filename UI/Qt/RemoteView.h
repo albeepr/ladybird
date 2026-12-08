@@ -120,6 +120,8 @@ public:
     void load_navigation_error_page(StringView input);
     void reload(WebView::BypassCache bypass_cache = WebView::BypassCache::No);
     void stop_loading() { HubConnection::the().async_view_stop_loading(view_id()); }
+    // Lockedemus: fill password.
+    void run_javascript(String const& source) { HubConnection::the().async_view_run_javascript(view_id(), source); }
     bool is_loading() const { return m_state.is_loading; }
     bool crash_overlay_active() const { return m_state.crash_overlay_active; }
     String crash_overlay_failed_url() const { return m_state.crash_overlay_failed_url; }

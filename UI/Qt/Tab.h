@@ -129,6 +129,8 @@ public:
     void show_find_in_page();
     void find_previous();
     void find_next();
+    // Lockedemus: fill password.
+    void fill_saved_login();
 
     void request_close();
     void request_window_close_preflight(Function<void(bool)> on_complete);
@@ -296,6 +298,10 @@ private:
     bool m_already_requested_close { false };
     bool m_preserve_close_retry_state_on_dialog_dismissal { false };
     bool m_window_is_closing { false };
+    // Lockedemus: fill password.
+    void maybe_offer_saved_login();
+    void fill_login(String const& origin, String const& username, String const& password);
+    Optional<String> m_offered_login_origin;
     bool m_is_pinned { false };
 
     Optional<SessionTabId> m_session_tab_id;

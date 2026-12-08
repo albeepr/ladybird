@@ -23,6 +23,8 @@
 #include <UI/Qt/BookmarkPopover.h>
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/PasswordStore.h>
+#include <UI/Qt/PageCard.h>
+#include <QPointer>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
@@ -360,6 +362,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
     set_loading(view().is_loading());
 
     view().on_load_finish = [this](auto const&) {
+        maybe_offer_saved_login(); // Lockedemus: fill password.
         m_suppress_javascript_dialogs_until_navigation = false;
     };
 
@@ -1935,6 +1938,87 @@ Function<void()> Tab::prepare_for_window_close()
     m_suppress_javascript_dialogs_until_navigation = true;
     m_javascript_dialog->dismiss();
     return view().prepare_for_close_without_prompting();
+}
+
+// Lockedemus: fill password.
+void Tab::fill_login(String const& origin, String const& username, String const& password)
+{
+    view().run_javascript(PasswordStore::fill_script(origin, username, password));
+}
+
+void Tab::fill_saved_login()
+{
+    auto url = view().url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return;
+    auto origin = url.origin().serialize();
+    auto url_string = url.serialize(URL::ExcludeFragment::Yes);
+
+    QPointer<Tab> self = this;
+    PasswordStore::the().with_verified_access("fill a saved password"sv, [self, origin, url_string] {
+        if (!self || self->view().url().origin().serialize() != origin)
+            return;
+        auto logins = PasswordStore::the().logins_for_url(url_string);
+        if (logins.is_empty()) {
+            if (self->m_window) {
+                Vector<PageCard::Button> buttons;
+                buttons.append({ "OK", PageCard::ButtonRole::Secondary, {} });
+                buttons.append({ "Open Passwords", PageCard::ButtonRole::Primary, [] {
+                                    Application::the().activate_or_open_tab_with_url(URL::Parser::basic_parse("about:passwords"sv).release_value());
+                                } });
+                self->m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("No saved password for this site"), QStringLiteral("Save one when you sign in, or add it in Passwords."), AK::move(buttons));
+            }
+            return;
+        }
+        if (logins.size() == 1) {
+            self->fill_login(origin, logins[0].username, logins[0].password);
+            return;
+        }
+        auto* menu = new QMenu(self);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        for (auto const& login : logins) {
+            auto label = login.username.is_empty() ? QStringLiteral("(no username)") : qstring_from_ak_string(login.username);
+            auto* action = menu->addAction(label);
+            QObject::connect(action, &QAction::triggered, [self, origin, username = login.username, password = login.password] {
+                if (self)
+                    self->fill_login(origin, username, password);
+            });
+        }
+        menu->popup(QCursor::pos());
+    });
+}
+
+void Tab::maybe_offer_saved_login()
+{
+    if (!m_window || m_window->is_private() == WebView::IsPrivate::Yes)
+        return;
+    auto url = view().url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return;
+    auto url_string = url.serialize(URL::ExcludeFragment::Yes);
+    auto origin = url.origin().serialize();
+    if (m_offered_login_origin == origin)
+        return;
+    if (!PasswordStore::the().has_known_site(url_string))
+        return;
+
+    // NB: Only on what looks like a sign-in page, so the card doesn't come with every page of a site.
+    auto lowered = ByteString::formatted("{} {}", url_string, view().title().to_utf8()).to_lowercase();
+    bool looks_like_sign_in = false;
+    for (auto word : { "login"sv, "log-in"sv, "log in"sv, "signin"sv, "sign-in"sv, "sign in"sv, "sign_in"sv, "logon"sv, "auth"sv, "sso"sv, "session"sv })
+        looks_like_sign_in |= lowered.contains(word);
+    if (!looks_like_sign_in)
+        return;
+
+    m_offered_login_origin = origin;
+    QPointer<Tab> self = this;
+    Vector<PageCard::Button> buttons;
+    buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
+    buttons.append({ "Fill with Touch ID", PageCard::ButtonRole::Primary, [self] {
+                        if (self)
+                            self->fill_saved_login();
+                    } });
+    m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Sign in with a saved password?"), QStringLiteral("You can also fill a saved password any time with ⌘\\ (Edit › Fill Saved Password)."), AK::move(buttons));
 }
 
 }

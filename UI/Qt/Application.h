@@ -67,6 +67,7 @@ class Application final
     friend class Bookmarks;
     friend class BookmarksPage;
     friend class PasswordsPage;
+    friend class Tab; // Lockedemus: fill password.
     friend class RemoteDownloads;
     friend class RemoteView;
     friend class HubConnection;
@@ -458,6 +459,9 @@ private:
     QAction* m_toggle_menu_bar_action { nullptr };
 
     QAction* m_find_in_page_action { nullptr };
+    // Lockedemus: fill password.
+    QAction* m_fill_password_action { nullptr };
+    QAction* m_show_passwords_action { nullptr };
     QAction* m_find_next_action { nullptr };
     QAction* m_find_previous_action { nullptr };
 

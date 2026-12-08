@@ -6,6 +6,7 @@
 
 #include <AK/JsonArray.h>
 #include <AK/JsonObject.h>
+#include <AK/HashTable.h>
 #include <AK/JsonValue.h>
 #include <AK/LexicalPath.h>
 #include <AK/Memory.h>
@@ -44,6 +45,20 @@ static String string_or_empty(JsonObject const& object, StringView key)
 static i64 integer_or_zero(JsonObject const& object, StringView key)
 {
     return object.get_integer<i64>(key).value_or(0);
+}
+
+// Lockedemus: fill password. The host of a URL, lowercase and without "www.".
+static ByteString site_of(StringView url_string)
+{
+    ByteString site;
+    if (auto url = URL::Parser::basic_parse(url_string); url.has_value() && url->host().has_value())
+        site = ByteString::formatted("{}", url->serialized_host());
+    else
+        site = ByteString { url_string };
+    site = site.to_lowercase();
+    if (site.starts_with("www."sv))
+        site = site.substring(4);
+    return site;
 }
 
 // The site and account that an entry is for, to find the same login when importing.
@@ -409,8 +424,96 @@ void PasswordStore::remove_listener(u64 id)
 void PasswordStore::remember_known_logins()
 {
     m_known_logins.clear();
-    for (auto const& entry : m_entries)
+    m_known_sites.clear();
+    for (auto const& entry : m_entries) {
         m_known_logins.set(login_key(entry), entry.password.hash());
+        m_known_sites.set(site_of(entry.url));
+    }
+}
+
+// Lockedemus: fill password.
+static bool same_site(ByteString const& a, ByteString const& b)
+{
+    if (a.is_empty() || b.is_empty())
+        return false;
+    return a == b || a.ends_with(ByteString::formatted(".{}", b)) || b.ends_with(ByteString::formatted(".{}", a));
+}
+
+void PasswordStore::with_verified_access(StringView reason, Function<void()> action)
+{
+    if (m_unlocked) {
+        verify_user(reason, [this, action = move(action)](bool verified) {
+            if (verified && m_unlocked)
+                action();
+        });
+        return;
+    }
+    m_after_unlock.append(move(action));
+    unlock(reason);
+}
+
+Vector<PasswordEntry> PasswordStore::logins_for_url(StringView url) const
+{
+    Vector<PasswordEntry> logins;
+    auto site = site_of(url);
+    for (auto const& entry : m_entries) {
+        if (same_site(site_of(entry.url), site))
+            logins.append(entry);
+    }
+    return logins;
+}
+
+bool PasswordStore::has_known_site(StringView url) const
+{
+    auto site = site_of(url);
+    for (auto const& known : m_known_sites) {
+        if (same_site(known, site))
+            return true;
+    }
+    return false;
+}
+
+static String json_string(StringView value)
+{
+    return JsonValue { MUST(String::from_utf8(value)) }.serialized();
+}
+
+String PasswordStore::fill_script(StringView origin, StringView username, StringView password)
+{
+    // NB: The values go in as JSON strings, and the script fills nothing unless the page is still on the origin that
+    //     the login was chosen for. The value setter of the prototype is used and input events fired, so pages that
+    //     keep their own state of a field (React and the like) see the change.
+    return MUST(String::formatted(R"~~~((() => {{
+    const ORIGIN = {}, USERNAME = {}, PASSWORD = {};
+    if (location.origin !== ORIGIN) return;
+    const inputs = Array.from(document.querySelectorAll("input"));
+    const visible = el => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+    const usable = el => !el.disabled && !el.readOnly;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    const fill = (el, value) => {{
+        el.focus();
+        setter.call(el, value);
+        el.dispatchEvent(new Event("input", {{ bubbles: true }}));
+        el.dispatchEvent(new Event("change", {{ bubbles: true }}));
+    }};
+    const isUserField = el => ["text", "email", "tel"].includes(el.type) && usable(el) && visible(el);
+    const passwords = inputs.filter(el => el.type === "password" && usable(el));
+    const active = document.activeElement;
+    const passwordField = (active && active.type === "password" && usable(active)) ? active : (passwords.find(visible) || passwords[0]);
+    let userField = null;
+    if (passwordField) {{
+        const scope = passwordField.form ? Array.from(passwordField.form.elements) : inputs;
+        for (let i = scope.indexOf(passwordField) - 1; i >= 0; i--) {{
+            if (scope[i] instanceof HTMLInputElement && isUserField(scope[i])) {{ userField = scope[i]; break; }}
+        }}
+    }} else {{
+        const hint = /user|email|login|account|identifier|phone/i;
+        userField = inputs.find(el => isUserField(el) && hint.test([el.autocomplete, el.name, el.id, el.type].join(" "))) || null;
+    }}
+    if (userField && USERNAME) fill(userField, USERNAME);
+    if (passwordField) fill(passwordField, PASSWORD);
+}})();)~~~",
+        json_string(origin), json_string(username), json_string(password)));
 }
 
 bool PasswordStore::is_known_login(StringView origin, StringView username, StringView password) const

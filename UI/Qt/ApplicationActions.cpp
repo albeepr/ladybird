@@ -6,6 +6,7 @@
 
 #include <LibCore/Environment.h>
 #include <LibURL/InternalURLs.h>
+#include <LibURL/Parser.h>
 #include <LibWebCommon/CSS/PreferredContrast.h>
 #include <LibWebCommon/CSS/PreferredMotion.h>
 #include <LibWebCommon/Loader/UserAgent.h>
@@ -102,6 +103,9 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         edit_menu->addAction(m_find_in_page_action);
         edit_menu->addAction(m_find_next_action);
         edit_menu->addAction(m_find_previous_action);
+        edit_menu->addSeparator();
+        edit_menu->addAction(m_fill_password_action);
+        edit_menu->addAction(m_show_passwords_action);
         edit_menu->addSeparator();
     }
     edit_menu->addAction(m_open_settings_action);
@@ -362,6 +366,16 @@ void Application::create_application_actions(PageOptions const& options)
     });
     m_toggle_menu_bar_action->setCheckable(true);
     m_toggle_menu_bar_action->setChecked(settings().appearance().show_menu_bar);
+
+    // Lockedemus: fill password.
+    m_fill_password_action = make_action("Fill Saved &Password"sv, [this]() {
+        if (auto* tab = active_tab())
+            tab->fill_saved_login();
+    });
+    m_fill_password_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+    m_show_passwords_action = make_action("Pass&words"sv, [this]() {
+        activate_or_open_tab_with_url(URL::Parser::basic_parse("about:passwords"sv).release_value());
+    });
 
     m_find_in_page_action = make_action("&Find in Page…"sv);
     m_find_in_page_action->setShortcuts(QKeySequence::keyBindings(QKeySequence::StandardKey::Find));

@@ -10,6 +10,7 @@
 #include <AK/ByteString.h>
 #include <AK/Function.h>
 #include <AK/HashMap.h>
+#include <AK/HashTable.h>
 #include <AK/String.h>
 #include <AK/Vector.h>
 
@@ -72,6 +73,16 @@ public:
     // Saves a login that the user submitted on a site, asking for Touch ID first when the vault is locked.
     void save_login(String origin, String username, String password);
 
+    // Lockedemus: fill password.
+    // Runs the action once the user has confirmed with Touch ID and the vault is open.
+    void with_verified_access(StringView reason, Function<void()> action);
+    // The saved logins for the site of the URL, or of a domain that it is part of.
+    Vector<PasswordEntry> logins_for_url(StringView url) const;
+    // Whether the vault had a login for the site when it was last open in this session.
+    bool has_known_site(StringView url) const;
+    // A script that fills the username and password into the login form of a page, only on that origin.
+    static String fill_script(StringView origin, StringView username, StringView password);
+
     // Restarts the auto-lock countdown.
     void keep_unlocked();
 
@@ -90,6 +101,7 @@ private:
     // A hash of the password of each login that was in the vault when it was last open. Kept while locked, so a site
     // that the user logs in to again doesn't ask to save the same password again.
     HashMap<ByteString, u32> m_known_logins;
+    HashTable<ByteString> m_known_sites;
     Vector<Function<void()>> m_after_unlock;
 
     ByteString m_path;

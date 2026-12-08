@@ -1335,6 +1335,13 @@ void ConnectionFromUI::view_dump_gc_graph(u64 view_id)
         warnln("\033[33;1mGC graph explorer: file://{}/Meta/gc-heap-explorer.html?script=file://{}\033[0m", *source_dir, gc_graph_path.value());
 }
 
+// Lockedemus: fill password.
+void ConnectionFromUI::view_run_javascript(u64 view_id, String source)
+{
+    if (auto* view = find_view(view_id))
+        view->run_javascript(source);
+}
+
 void ConnectionFromUI::view_stop_loading(u64 view_id)
 {
     if (auto* view = find_view(view_id)) {
