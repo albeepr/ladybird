@@ -650,7 +650,8 @@ void Settings::load_from_json(JsonValue const& json_value)
     }
 
     // Lockedemus: privacy. A profile from before Lockedemus gets its privacy settings once.
-    if (!json.has(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY))
+    // Version 2 added the uBlock Origin and AdGuard lists.
+    if (json.get_integer<i64>(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY).value_or(0) < 2)
         apply_lockedemus_privacy_defaults(*this);
 }
 
@@ -839,6 +840,13 @@ void Settings::reset_to_defaults()
     add_list("easyList"sv, "EasyList"sv, "Blocks advertising on English-language websites."sv, "https://easylist.to/easylist/easylist.txt"sv);
     add_list("easyPrivacy"sv, "EasyPrivacy"sv, "Blocks tracking scripts, pixels, and other tracking requests."sv, "https://easylist.to/easylist/easyprivacy.txt"sv);
     add_list("easyListCookie"sv, "EasyList Cookie List"sv, "Blocks cookie banners and other cookie notices."sv, "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"sv);
+    // Lockedemus: privacy. uBlock Origin's own lists, which the blocker's engine (adblock-rust) reads in uBlock syntax.
+    add_list("uBlockFilters"sv, "uBlock filters"sv, "uBlock Origin's main list: ads, pop-ups and anti-blocker walls."sv, "https://ublockorigin.github.io/uAssetsCDN/filters/filters.min.txt"sv);
+    add_list("uBlockPrivacy"sv, "uBlock filters – Privacy"sv, "uBlock Origin's list against tracking and data collection."sv, "https://ublockorigin.github.io/uAssetsCDN/filters/privacy.min.txt"sv);
+    add_list("uBlockBadware"sv, "uBlock filters – Badware risks"sv, "Blocks sites known for scams, malware and fake downloads."sv, "https://ublockorigin.github.io/uAssetsCDN/filters/badware.min.txt"sv);
+    add_list("uBlockQuickFixes"sv, "uBlock filters – Quick fixes"sv, "Fast fixes for sites that newly break or newly get around blocking."sv, "https://ublockorigin.github.io/uAssetsCDN/filters/quick-fixes.min.txt"sv);
+    add_list("uBlockUnbreak"sv, "uBlock filters – Unbreak"sv, "Exceptions that keep sites working when other lists block too much."sv, "https://ublockorigin.github.io/uAssetsCDN/filters/unbreak.min.txt"sv);
+    add_list("adGuardBase"sv, "AdGuard Base filter"sv, "AdGuard's main ad list, without the EasyList rules it shares."sv, "https://filters.adtidy.org/extension/ublock/filters/2_without_easylist.txt"sv);
     add_list("peterLowe"sv, "Peter Lowe's Blocklist"sv, "Blocks known ad and tracking servers."sv, "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"sv);
     add_list("fanboyAnnoyances"sv, "Fanboy's Annoyance List"sv, "Blocks pop-ups, social widgets, newsletters, and other annoyances."sv, "https://secure.fanboy.co.nz/fanboy-annoyance.txt"sv);
     add_list("fanboySocial"sv, "Fanboy's Social Blocking List"sv, "Blocks social media widgets and other social content."sv, "https://easylist.to/easylist/fanboy-social.txt"sv);
@@ -987,7 +995,7 @@ JsonValue Settings::serialize_json() const
     }
 
     settings.set(GLOBAL_PRIVACY_CONTROL_KEY, m_global_privacy_control == GlobalPrivacyControl::Yes);
-    settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 1);
+    settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 2);
     settings.set(CRASH_REPORT_SENDING_KEY, crash_report_sending_to_string(m_crash_report_sending));
 
     JsonObject background_network_features;
@@ -1678,7 +1686,7 @@ static void apply_lockedemus_privacy_defaults(SettingsData& data)
     data.m_content_blocker_enabled = true;
     data.m_filter_list_updates_enabled = true;
     for (auto& list : data.m_content_blocker_lists) {
-        if (list.identifier.is_one_of("easyList"sv, "easyPrivacy"sv, "easyListCookie"sv, "peterLowe"sv))
+        if (list.identifier.is_one_of("easyList"sv, "easyPrivacy"sv, "easyListCookie"sv, "peterLowe"sv, "uBlockFilters"sv, "uBlockPrivacy"sv, "uBlockBadware"sv, "uBlockQuickFixes"sv, "uBlockUnbreak"sv, "adGuardBase"sv))
             list.enabled = true;
     }
     data.m_global_privacy_control = GlobalPrivacyControl::Yes;
