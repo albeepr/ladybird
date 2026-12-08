@@ -47,6 +47,8 @@ public:
     };
 
     static PasswordStore& the();
+    // The profile's config directory, which the vault file lives in. Set once the UI knows its profile.
+    static void set_vault_directory(ByteString directory);
 
     bool is_supported() const;
     bool is_unlocked() const { return m_unlocked; }

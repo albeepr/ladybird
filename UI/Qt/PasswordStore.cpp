@@ -17,7 +17,6 @@
 #include <LibCore/System.h>
 #include <LibFileSystem/FileSystem.h>
 #include <LibURL/Parser.h>
-#include <LibWebView/Application.h>
 #include <LibWebView/PasswordVault.h>
 #include <UI/Qt/PasswordStore.h>
 
@@ -58,6 +57,13 @@ static ByteString login_key(PasswordEntry const& entry)
     return ByteString::formatted("{}\n{}", site, entry.username).to_lowercase();
 }
 
+static ByteString s_vault_directory;
+
+void PasswordStore::set_vault_directory(ByteString directory)
+{
+    s_vault_directory = move(directory);
+}
+
 PasswordStore& PasswordStore::the()
 {
     // NB: Never destroyed, so it outlives every page that listens to it.
@@ -66,8 +72,10 @@ PasswordStore& PasswordStore::the()
 }
 
 PasswordStore::PasswordStore()
-    : m_path(LexicalPath::join(WebView::Application::profile().paths().config, VAULT_FILE_NAME).string())
 {
+    // NB: The UI may run apart from the browser process, so it is told where its profile is instead of asking.
+    if (!s_vault_directory.is_empty())
+        m_path = LexicalPath::join(s_vault_directory, VAULT_FILE_NAME).string();
     m_lock_timer = new QTimer;
     m_lock_timer->setSingleShot(true);
     QObject::connect(m_lock_timer, &QTimer::timeout, [this] { lock(); });
@@ -75,7 +83,7 @@ PasswordStore::PasswordStore()
 
 bool PasswordStore::is_supported() const
 {
-    return WebView::PasswordVault::is_supported();
+    return !m_path.is_empty() && WebView::PasswordVault::is_supported();
 }
 
 void PasswordStore::unlock(StringView reason)
@@ -87,6 +95,10 @@ void PasswordStore::unlock(StringView reason)
     }
     if (m_unlocking)
         return;
+    if (!is_supported()) {
+        notify(Event::UnlockFailed, "Saved passwords aren't available in this profile."sv);
+        return;
+    }
     m_unlocking = true;
 
     WebView::PasswordVault::verify_user(reason, [this](bool verified) {
