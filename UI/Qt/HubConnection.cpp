@@ -1060,6 +1060,13 @@ void HubConnection::view_content_blocking_change(u64 view_id, WebView::ContentBl
         view->on_content_blocking_change(move(snapshot));
 }
 
+// Lockedemus: save password.
+void HubConnection::view_submit_login(u64 view_id, String origin, String username, String password)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_submit_login)
+        view->on_submit_login(origin, username, password);
+}
+
 void HubConnection::view_request_alert(u64 view_id, Utf16String message)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_request_alert)

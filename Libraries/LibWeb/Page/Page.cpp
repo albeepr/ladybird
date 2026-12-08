@@ -1400,6 +1400,12 @@ static auto spin_event_loop_until_dialog_closed(Page& page, HTML::EventLoop* eve
     return (page.*response).release_value();
 }
 
+// Lockedemus: save password.
+void Page::did_submit_login(String const& origin, String const& username, String const& password)
+{
+    m_client->page_did_submit_login(origin, username, password);
+}
+
 void Page::did_request_alert(Utf16String const& message)
 {
     m_pending_dialog = PendingDialog::Alert;

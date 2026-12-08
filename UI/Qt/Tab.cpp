@@ -22,6 +22,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkPopover.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/PasswordStore.h>
 #include <UI/Qt/ChromeStyle.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/Icon.h>
@@ -432,6 +433,31 @@ void Tab::initialize(Optional<u64> hub_view_id)
         hide_hover_label();
         m_javascript_dialog->set_title_icon(tab_icon());
         m_javascript_dialog->show_alert(javascript_dialog_title(), qstring_from_utf16_string(message), offer_to_block_further_dialogs());
+    };
+
+    // Lockedemus: save password. Offered for logins in normal windows, never in private ones.
+    view().on_submit_login = [this](String const& origin, String const& username, String const& password) {
+        if (!m_window || m_window->is_private() == WebView::IsPrivate::Yes)
+            return;
+        auto& store = PasswordStore::the();
+        if (!store.is_supported() || store.is_known_login(origin, username, password))
+            return;
+
+        auto site = origin;
+        for (auto prefix : { "https://"sv, "http://"sv }) {
+            if (site.starts_with_bytes(prefix))
+                site = MUST(site.substring_from_byte_offset(prefix.length()));
+        }
+        auto text = username.is_empty()
+            ? QStringLiteral("Lockedemus can keep this password in your encrypted password vault.")
+            : qformatted("Lockedemus can keep the password for {} in your encrypted password vault.", username);
+
+        Vector<PageCard::Button> buttons;
+        buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
+        buttons.append({ "Save", PageCard::ButtonRole::Primary, [origin, username, password] {
+                            PasswordStore::the().save_login(origin, username, password);
+                        } });
+        m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, qformatted("Save password for {}?", site), text, AK::move(buttons));
     };
 
     view().on_request_before_unload = [this](auto const& source, auto on_complete) {

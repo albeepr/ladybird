@@ -137,6 +137,7 @@ endpoint WebContentClient routed by Web::PageId page_id
     did_request_image_context_menu(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString target, unsigned modifiers, bool image_can_be_copied, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type) =|
     did_request_media_context_menu(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, ByteString target, unsigned modifiers, Web::MediaContextMenu menu, Optional<Web::HTML::PreparedNavigationDescriptor> navigation) =|
     did_request_alert(Web::PageId page_id, Utf16String message) =|
+    did_submit_login(Web::PageId page_id, String origin, String username, String password) =|
     did_request_before_unload(Web::PageId page_id, String source) =|
     did_request_confirm(Web::PageId page_id, Utf16String message) =|
     did_request_prompt(Web::PageId page_id, Utf16String message, Utf16String default_) =|

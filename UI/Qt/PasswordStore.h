@@ -67,6 +67,11 @@ public:
     ErrorOr<ImportResult> import_entries(Vector<PasswordEntry>);
     ByteString export_csv() const;
 
+    // Lockedemus: save password. Whether this exact login is saved already, as far as this session knows.
+    bool is_known_login(StringView origin, StringView username, StringView password) const;
+    // Saves a login that the user submitted on a site, asking for Touch ID first when the vault is locked.
+    void save_login(String origin, String username, String password);
+
     // Restarts the auto-lock countdown.
     void keep_unlocked();
 
@@ -79,6 +84,13 @@ private:
     ErrorOr<void> load();
     ErrorOr<void> persist();
     void notify(Event, StringView message = {});
+    void remember_known_logins();
+    ErrorOr<void> upsert_login(String const& origin, String const& username, String const& password);
+
+    // A hash of the password of each login that was in the vault when it was last open. Kept while locked, so a site
+    // that the user logs in to again doesn't ask to save the same password again.
+    HashMap<ByteString, u32> m_known_logins;
+    Vector<Function<void()>> m_after_unlock;
 
     ByteString m_path;
     ByteBuffer m_key;

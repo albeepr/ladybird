@@ -338,6 +338,8 @@ public:
     void did_receive_network_activity(Fetch::Engine::Event::TransportActivity const&);
 
     void did_request_alert(Utf16String const& message);
+    // Lockedemus: save password. The user submitted a login form of a document with this origin.
+    void did_submit_login(String const& origin, String const& username, String const& password);
     void alert_closed();
 
     bool did_request_before_unload(String const& source, HTML::EventLoop&);
@@ -1003,6 +1005,7 @@ public:
     virtual void page_did_change_favicon(Gfx::Bitmap const&) { }
     virtual void page_did_change_media_session_state(Optional<MediaSession::MediaSessionState> const&) { }
     virtual void page_did_request_alert(Utf16String const&) { }
+    virtual void page_did_submit_login(String const&, String const&, String const&) { }
     virtual void page_did_request_before_unload(String const&) { }
     virtual void page_did_request_confirm(Utf16String const&) { }
     virtual void page_did_request_prompt(Utf16String const&, Utf16String const&) { }

@@ -1635,6 +1635,12 @@ void PageClient::page_did_stop_geolocation_position_watch(u64 request_id)
     client().async_did_stop_geolocation_position_watch(m_id, request_id);
 }
 
+// Lockedemus: save password.
+void PageClient::page_did_submit_login(String const& origin, String const& username, String const& password)
+{
+    client().async_did_submit_login(m_id, origin, username, password);
+}
+
 void PageClient::page_did_request_alert(Utf16String const& message)
 {
     client().async_did_request_alert(m_id, message);

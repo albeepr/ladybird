@@ -4206,6 +4206,13 @@ void WebContentPage::did_get_debugger_source_positions(u64 request_id, Vector<De
     }
 }
 
+// Lockedemus: save password.
+void WebContentPage::did_submit_login(String origin, String username, String password)
+{
+    if (view().on_submit_login)
+        view().on_submit_login(origin, username, password);
+}
+
 void WebContentPage::did_request_alert(Utf16String message)
 {
     did_open_dialog(Web::PendingDialog::Alert, message);

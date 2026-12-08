@@ -216,6 +216,8 @@ public:
         RestoreSession,
         Update,
         RebuildNeeded,
+        // Lockedemus: save password.
+        SavePassword,
     };
     void show_page_card(PageCardSlot, QString const& title, QString const& text, Vector<PageCard::Button>);
     void reposition_page_cards();
@@ -395,7 +397,7 @@ private:
     };
     Optional<SidebarLayout> m_sidebar_layout;
     bool m_sidebar_expanded { true };
-    Array<QPointer<PageCard>, 3> m_page_cards;
+    Array<QPointer<PageCard>, 4> m_page_cards;
     QPointer<WebContentView> m_page_cards_view;
     Vector<QPointer<Tab>> m_background_tabs_from_current_tab;
     DevToolsBanner* m_devtools_banner { nullptr };

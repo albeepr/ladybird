@@ -93,6 +93,7 @@
 #include <LibWeb/HTML/HTMLFieldSetElement.h>
 #include <LibWeb/HTML/HTMLFormControlsCollection.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
+#include <LibWeb/HTML/HTMLFormElementInlines.h>
 #include <LibWeb/HTML/HTMLHtmlElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
 #include <LibWeb/HTML/HTMLImageElement.h>
@@ -159,6 +160,47 @@
 #include <LibWebCommon/Infra/Strings.h>
 
 namespace Web::DOM {
+
+// Lockedemus: save password. When the user submits a form that has a filled-in password field, the browser is told
+// the document's origin, the username and the password, so it can offer to keep them. Only http and https documents.
+static void notify_page_of_login_submission(HTML::HTMLFormElement& form)
+{
+    auto& document = form.document();
+    auto const& url = document.url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return;
+    auto const& origin = document.origin();
+    if (origin.is_opaque())
+        return;
+
+    using State = HTML::HTMLInputElement::TypeAttributeState;
+    Optional<String> username_before_password;
+    Optional<String> password;
+    Optional<String> last_username_candidate;
+    for (auto const& element : HTML::form_submittable_elements(form)) {
+        auto* input = as_if<HTML::HTMLInputElement>(*element);
+        if (!input)
+            continue;
+        auto state = input->type_state();
+        if (state == State::Password) {
+            auto value = input->value();
+            if (value.is_empty())
+                continue;
+            if (!password.has_value())
+                username_before_password = last_username_candidate;
+            password = value.to_utf8();
+        } else if (state == State::Text || state == State::Email || state == State::Telephone) {
+            auto value = input->value();
+            if (!value.is_empty())
+                last_username_candidate = value.to_utf8();
+        }
+    }
+    if (!password.has_value())
+        return;
+
+    document.page().did_submit_login(origin.serialize(), username_before_password.value_or(String {}), *password);
+}
+
 
 #if ARCH(X86_64) && !defined(AK_OS_WINDOWS)
 static_assert(sizeof(Node) == 96);
@@ -3830,6 +3872,7 @@ public:
         switch (step) {
         case RustFFI::FormStep::FireSubmitEvent: {
             auto& form = as<HTML::HTMLFormElement>(*target);
+            notify_page_of_login_submission(form);
             auto submit_event = HTML::create_submit_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(form)), HTML::EventNames::submit, { .bubbles = true, .cancelable = true }, other ? &as<HTML::HTMLElement>(*other) : nullptr);
             return form.dispatch_event(*submit_event);
         }

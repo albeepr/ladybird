@@ -47,14 +47,19 @@ static i64 integer_or_zero(JsonObject const& object, StringView key)
 }
 
 // The site and account that an entry is for, to find the same login when importing.
-static ByteString login_key(PasswordEntry const& entry)
+static ByteString login_key_for(StringView url_string, StringView username)
 {
-    auto site = ByteString::formatted("{}", entry.url);
-    if (auto url = URL::Parser::basic_parse(entry.url); url.has_value() && url->host().has_value())
+    auto site = ByteString { url_string };
+    if (auto url = URL::Parser::basic_parse(url_string); url.has_value() && url->host().has_value())
         site = ByteString::formatted("{}", url->serialized_host());
     if (site.starts_with("www."sv))
         site = site.substring(4);
-    return ByteString::formatted("{}\n{}", site, entry.username).to_lowercase();
+    return ByteString::formatted("{}\n{}", site, username).to_lowercase();
+}
+
+static ByteString login_key(PasswordEntry const& entry)
+{
+    return login_key_for(entry.url, entry.username);
 }
 
 static ByteString s_vault_directory;
@@ -104,18 +109,25 @@ void PasswordStore::unlock(StringView reason)
     WebView::PasswordVault::verify_user(reason, [this](bool verified) {
         m_unlocking = false;
         if (!verified) {
+            m_after_unlock.clear();
             notify(Event::UnlockFailed, "Touch ID or your Mac password is needed to open your passwords."sv);
             return;
         }
         if (auto result = load(); result.is_error()) {
             m_entries.clear();
+            m_after_unlock.clear();
             auto message = ByteString::formatted("{}", result.error());
             notify(Event::UnlockFailed, message);
             return;
         }
         m_unlocked = true;
         keep_unlocked();
+        remember_known_logins();
         notify(Event::Unlocked);
+        // Lockedemus: save password. What waited for the vault to open runs now.
+        auto actions = move(m_after_unlock);
+        for (auto& action : actions)
+            action();
     });
 }
 
@@ -278,6 +290,7 @@ ErrorOr<void> PasswordStore::save_entry(Optional<String> id, String title, Strin
     }
 
     TRY(persist());
+    remember_known_logins();
     keep_unlocked();
     notify(Event::Changed);
     return {};
@@ -293,6 +306,7 @@ ErrorOr<void> PasswordStore::remove_entries(Vector<String> const& ids)
     });
 
     TRY(persist());
+    remember_known_logins();
     keep_unlocked();
     notify(Event::Changed);
     return {};
@@ -342,6 +356,7 @@ ErrorOr<PasswordStore::ImportResult> PasswordStore::import_entries(Vector<Passwo
     }
 
     TRY(persist());
+    remember_known_logins();
     keep_unlocked();
     notify(Event::Changed);
     return result;
@@ -388,6 +403,76 @@ u64 PasswordStore::add_listener(Listener listener)
 void PasswordStore::remove_listener(u64 id)
 {
     m_listeners.remove(id);
+}
+
+// Lockedemus: save password.
+void PasswordStore::remember_known_logins()
+{
+    m_known_logins.clear();
+    for (auto const& entry : m_entries)
+        m_known_logins.set(login_key(entry), entry.password.hash());
+}
+
+bool PasswordStore::is_known_login(StringView origin, StringView username, StringView password) const
+{
+    auto known = m_known_logins.get(login_key_for(origin, username));
+    return known.has_value() && *known == MUST(String::from_utf8(password)).hash();
+}
+
+void PasswordStore::save_login(String origin, String username, String password)
+{
+    auto save = [this, origin = move(origin), username = move(username), password = move(password)] {
+        if (auto result = upsert_login(origin, username, password); result.is_error())
+            notify(Event::UnlockFailed, ByteString::formatted("Unable to save the password: {}", result.error()));
+    };
+    if (m_unlocked) {
+        save();
+        return;
+    }
+    m_after_unlock.append(move(save));
+    unlock("save a password for this site"sv);
+}
+
+ErrorOr<void> PasswordStore::upsert_login(String const& origin, String const& username, String const& password)
+{
+    if (!m_unlocked)
+        return Error::from_string_literal("The password vault is locked.");
+
+    auto key = login_key_for(origin, username);
+    auto now = now_ms();
+    bool found = false;
+    for (auto& entry : m_entries) {
+        if (login_key(entry) != key)
+            continue;
+        found = true;
+        if (entry.password == password)
+            break;
+        entry.password = password;
+        entry.modified = now;
+        break;
+    }
+    if (!found) {
+        auto title = origin;
+        for (auto prefix : { "https://"sv, "http://"sv }) {
+            if (title.starts_with_bytes(prefix))
+                title = MUST(title.substring_from_byte_offset(prefix.length()));
+        }
+        m_entries.append({
+            .id = generate_random_uuid(),
+            .title = move(title),
+            .url = origin,
+            .username = username,
+            .password = password,
+            .note = {},
+            .created = now,
+            .modified = now,
+        });
+    }
+    TRY(persist());
+    remember_known_logins();
+    keep_unlocked();
+    notify(Event::Changed);
+    return {};
 }
 
 void PasswordStore::notify(Event event, StringView message)

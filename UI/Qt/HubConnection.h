@@ -211,6 +211,8 @@ private:
     virtual void view_leave_tooltip_area(u64 view_id) override;
     virtual void view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot) override;
     virtual void view_request_alert(u64 view_id, Utf16String message) override;
+    // Lockedemus: save password.
+    virtual void view_submit_login(u64 view_id, String origin, String username, String password) override;
     virtual void view_request_confirm(u64 view_id, Utf16String message) override;
     virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value) override;
     virtual void view_request_set_prompt_text(u64 view_id, Utf16String message) override;

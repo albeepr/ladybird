@@ -488,6 +488,12 @@ void View::forward_callbacks_to_ui(bool is_tab)
         }
     };
 
+    // Lockedemus: save password.
+    on_submit_login = [this](auto const&... arguments) {
+        if (auto* ui = ConnectionFromUI::the())
+            ui->async_view_submit_login(view_id(), arguments...);
+    };
+
     on_request_confirm = [this](auto const&... arguments) {
         if (auto* ui = ConnectionFromUI::the()) {
             push_state_to_ui();
