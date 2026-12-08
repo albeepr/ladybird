@@ -89,6 +89,8 @@ static constexpr auto AUTOPLAY_KEY = "autoplay"sv;
 static constexpr auto GLOBAL_PRIVACY_CONTROL_KEY = "globalPrivacyControl"sv;
 // Lockedemus: privacy. Present once a profile has had the privacy defaults of Lockedemus.
 static void apply_lockedemus_privacy_defaults(SettingsData&);
+// Lockedemus: interface. Present once a profile has had the interface defaults of Lockedemus.
+static constexpr auto LOCKEDEMUS_INTERFACE_DEFAULTS_KEY = "lockedemusInterfaceDefaults"sv;
 static constexpr auto LOCKEDEMUS_PRIVACY_DEFAULTS_KEY = "lockedemusPrivacyDefaults"sv;
 static constexpr auto CRASH_REPORT_SENDING_KEY = "crashReportSending"sv;
 
@@ -653,6 +655,9 @@ void Settings::load_from_json(JsonValue const& json_value)
     // Version 2 added the uBlock Origin and AdGuard lists.
     if (json.get_integer<i64>(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY).value_or(0) < 2)
         apply_lockedemus_privacy_defaults(*this);
+    // Lockedemus: interface.
+    if (!json.has(LOCKEDEMUS_INTERFACE_DEFAULTS_KEY))
+        m_appearance.show_bookmarks_bar = ShowBookmarksBar::Always;
 }
 
 Settings Settings::create_from_json(JsonValue const& json)
@@ -874,6 +879,7 @@ void Settings::reset_to_defaults()
     add_list("ruAdList"sv, "RU AdList"sv, "Blocks advertising on Russian and Ukrainian websites."sv, "https://easylist-downloads.adblockplus.org/ruadlist.txt"sv, ListCategory::Language);
 
     apply_lockedemus_privacy_defaults(*this); // new profiles
+    m_appearance.show_bookmarks_bar = ShowBookmarksBar::Always; // Lockedemus: interface.
 }
 
 JsonValue Settings::serialize_json() const
@@ -996,6 +1002,7 @@ JsonValue Settings::serialize_json() const
 
     settings.set(GLOBAL_PRIVACY_CONTROL_KEY, m_global_privacy_control == GlobalPrivacyControl::Yes);
     settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 2);
+    settings.set(LOCKEDEMUS_INTERFACE_DEFAULTS_KEY, 1);
     settings.set(CRASH_REPORT_SENDING_KEY, crash_report_sending_to_string(m_crash_report_sending));
 
     JsonObject background_network_features;

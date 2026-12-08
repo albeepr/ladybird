@@ -195,3 +195,18 @@ document.addEventListener("WebUIMessage", event => {
         status.innerText = result.message;
     }
 });
+
+// Lockedemus: interface. Trust a site by name: blocking, HTTPS-only and link cleaning are off there.
+const lockedemusTrustSite = document.querySelector("#lockedemus-trust-site");
+function lockedemusTrust() {
+    let site = lockedemusTrustSite.value.trim().toLowerCase();
+    site = site.replace(/^[a-z]+:\/\//, "").replace(/\/.*$/, "");
+    if (!site) return;
+    ladybird.sendMessage("setContentBlockerEnabledForSite", { site, enabled: false });
+    lockedemusTrustSite.value = "";
+    ladybird.sendMessage("refreshSettings");
+}
+document.querySelector("#lockedemus-trust-site-button").addEventListener("click", lockedemusTrust);
+lockedemusTrustSite.addEventListener("keydown", event => {
+    if (event.key === "Enter") lockedemusTrust();
+});

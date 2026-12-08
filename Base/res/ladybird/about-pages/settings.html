@@ -975,13 +975,14 @@
                 <button id="tab-button-privacy" class="tab-button" data-tab="privacy" role="tab">
                     Privacy and security
                 </button>
+                <button id="tab-button-passwords" class="tab-button" data-tab="passwords" role="tab">Passwords</button>
                 <button id="tab-button-permissions" class="tab-button" data-tab="permissions" role="tab">
                     Permissions
                 </button>
                 <button id="tab-button-blocking" class="tab-button" data-tab="blocking" role="tab">
                     Content blocking
                 </button>
-                <button id="tab-button-feedback" class="tab-button" data-tab="feedback" role="tab">Feedback</button>
+                <button id="tab-button-feedback" class="tab-button" data-tab="feedback" role="tab">Crash reports</button>
                 <button id="tab-button-advanced" class="tab-button" data-tab="advanced" role="tab">Advanced</button>
             </div>
         </nav>
@@ -1308,6 +1309,50 @@
             </div>
 
             <div class="tab-panel" id="tab-privacy" data-title="Privacy and security">
+                <!-- Lockedemus: interface. -->
+                <h3 class="card-title">Lockedemus protections</h3>
+                <div class="card">
+                    <div class="card-body">
+                        <div class="card-group inline-container control-row">
+                            <label for="lockedemus-https-only">
+                                HTTPS-only mode
+                                <p class="description">
+                                    Connect to every site securely, upgrading http links. Your local network and trusted
+                                    sites are left alone.
+                                </p>
+                            </label>
+                            <input id="lockedemus-https-only" type="checkbox" switch />
+                        </div>
+                        <div class="card-group inline-container control-row">
+                            <label for="lockedemus-strip-tracking">
+                                Remove tracking codes from links
+                                <p class="description">
+                                    Strip codes such as utm_source, fbclid and gclid from the pages you open.
+                                </p>
+                            </label>
+                            <input id="lockedemus-strip-tracking" type="checkbox" switch />
+                        </div>
+                        <div class="card-group inline-container control-row">
+                            <span>
+                                Fingerprint protection
+                                <p class="description">
+                                    Always on. Sites see the same processor count and graphics name as on any other Mac.
+                                </p>
+                            </span>
+                            <span class="description">On</span>
+                        </div>
+                        <div class="card-group inline-container control-row">
+                            <span>
+                                Trusted sites
+                                <p class="description">
+                                    Sites where you switched blocking off. Protections are relaxed there; manage them in
+                                    Content blocking.
+                                </p>
+                            </span>
+                            <button id="lockedemus-open-trusted" class="secondary-button">Manage…</button>
+                        </div>
+                    </div>
+                </div>
                 <h3 class="card-title">Browsing data</h3>
                 <div class="card">
                     <div class="card-body">
@@ -1389,6 +1434,31 @@
                 </p>
             </div>
 
+            <!-- Lockedemus: interface. -->
+            <div class="tab-panel" id="tab-passwords" data-title="Passwords">
+                <h3 class="card-title">Saved passwords</h3>
+                <div class="card">
+                    <div class="card-body">
+                        <div class="card-group inline-container control-row">
+                            <span>
+                                Password vault
+                                <p class="description">
+                                    Your passwords are encrypted on this Mac and open with Touch ID. Lockedemus offers to
+                                    save a password when you sign in, and fills it with ⌘\ or from the card on a
+                                    sign-in page. The vault locks itself after 5 minutes.
+                                </p>
+                            </span>
+                            <a class="secondary-button" href="about:passwords" target="_blank">Open Passwords</a>
+                        </div>
+                        <div class="card-group">
+                            <p class="description">
+                                To move from Proton Pass, Chrome, Bitwarden or Safari, export a CSV file there and use
+                                Import CSV in Passwords.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
             <div class="tab-panel" id="tab-permissions" data-title="Permissions">
                 <div class="card">
                     <div class="card-body">
@@ -1528,8 +1598,22 @@
                     </div>
 
                     <div id="content-blocker-disabled-sites-section" class="card-group list-section" hidden>
-                        <div class="list-heading"><span>Turned off on</span></div>
+                        <div class="list-heading"><span>Trusted sites</span></div>
                         <div id="content-blocker-disabled-sites" class="boxed-list"></div>
+                    </div>
+                    <!-- Lockedemus: interface. -->
+                    <div class="card-group inline-container control-row">
+                        <label for="lockedemus-trust-site">
+                            Trust a site
+                            <p class="description">
+                                Blocking, HTTPS-only and link cleaning are switched off on trusted sites. Use it for a
+                                site that breaks, or one that only works over http.
+                            </p>
+                        </label>
+                        <span class="inline-container">
+                            <input id="lockedemus-trust-site" type="text" placeholder="example.com" spellcheck="false" />
+                            <button id="lockedemus-trust-site-button" class="secondary-button">Trust</button>
+                        </span>
                     </div>
 
                     <div class="card-group">
@@ -1548,7 +1632,7 @@
                 </div>
             </div>
 
-            <div class="tab-panel" id="tab-feedback" data-title="Feedback">
+            <div class="tab-panel" id="tab-feedback" data-title="Crash reports">
                 <div class="card">
                     <div class="card-body">
                         <div id="show-feedback-button-group" class="card-group inline-container control-row hidden">

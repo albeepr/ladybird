@@ -208,3 +208,34 @@ document.addEventListener("WebUIMessage", event => {
         window.alert("Lockedemus could not remove the passkey. It is still on this device.");
     }
 });
+
+// Lockedemus: interface. The protections are configuration variables, set the way the Advanced tab sets them.
+const lockedemusHttpsOnly = document.querySelector("#lockedemus-https-only");
+const lockedemusStripTracking = document.querySelector("#lockedemus-strip-tracking");
+const LOCKEDEMUS_SWITCHES = [
+    [lockedemusHttpsOnly, "privacy.https_only"],
+    [lockedemusStripTracking, "privacy.strip_tracking_parameters"],
+];
+
+function loadLockedemusProtections(settings) {
+    const variables = settings.configVariableDefinitions || [];
+    for (const [toggle, name] of LOCKEDEMUS_SWITCHES) {
+        const variable = variables.find(entry => entry.name === name);
+        if (variable) toggle.checked = !!variable.value;
+    }
+}
+
+for (const [toggle, name] of LOCKEDEMUS_SWITCHES) {
+    toggle.addEventListener("change", () => {
+        ladybird.sendMessage("setConfigVariable", { name, value: toggle.checked });
+    });
+}
+
+document.querySelector("#lockedemus-open-trusted").addEventListener("click", () => {
+    document.querySelector("#tab-button-blocking")?.click();
+    document.querySelector("#lockedemus-trust-site")?.focus();
+});
+
+document.addEventListener("WebUIMessage", event => {
+    if (event.detail.name === "loadSettings") loadLockedemusProtections(event.detail.data);
+});
