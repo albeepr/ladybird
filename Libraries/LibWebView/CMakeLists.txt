@@ -67,6 +67,7 @@ set(SOURCES
     PictureInPictureManager.cpp
     PictureInPictureWindow.cpp
     PermissionManager.cpp
+    PasswordVault.cpp
     PlatformAuthenticatorBackend.cpp
     PlatformFeatureDecisions.cpp
     Process.cpp
@@ -139,12 +140,13 @@ if (APPLE)
         FidoHIDDeviceMacOS.cpp
         MediaSessionPlatformBackendMacOS.mm
         NotificationBackendMacOS.mm
+        PasswordVaultMacOS.mm
         PlatformAuthenticatorBackendMacOS.mm
         ProcessReaper.cpp
         QuarantineMacOS.mm
         StringConversionsMacOS.mm
     )
-    set_source_files_properties(BluetoothAdvertScannerMacOS.mm MediaSessionPlatformBackendMacOS.mm NotificationBackendMacOS.mm PlatformAuthenticatorBackendMacOS.mm QuarantineMacOS.mm StringConversionsMacOS.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+    set_source_files_properties(BluetoothAdvertScannerMacOS.mm MediaSessionPlatformBackendMacOS.mm NotificationBackendMacOS.mm PasswordVaultMacOS.mm PlatformAuthenticatorBackendMacOS.mm QuarantineMacOS.mm StringConversionsMacOS.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 elseif (LINUX)
     list(APPEND SOURCES AudioDaemonSocket.cpp BluetoothAdvertScannerLinux.cpp CameraDaemonSocket.cpp CrashReportPOSIX.cpp FidoHIDDeviceLinux.cpp PlatformAuthenticatorBackendLinux.cpp)
 endif()
@@ -235,6 +237,7 @@ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebview_rust)
 
 get_target_property(_libwebview_rust_lib libwebview_rust IMPORTED_LOCATION)
 set_property(SOURCE Authenticator.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
+set_property(SOURCE PasswordVault.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE AuthenticatorManager.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE HybridSession.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})
 set_property(SOURCE SecurityKey.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libwebview_rust_lib})

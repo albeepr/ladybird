@@ -37,6 +37,7 @@
 #include <LibWebView/ReportSubmission.h>
 #include <UI/Qt/BackgroundTabLoader.h>
 #include <UI/Qt/BookmarksPage.h>
+#include <UI/Qt/PasswordsPage.h>
 #include <UI/Qt/SystemAppearance.h>
 #if defined(AK_OS_MACOS)
 #    include <AK/AtomicRefCounted.h>
@@ -1166,6 +1167,9 @@ void Application::initialize_platform_actions(PageOptions const& options)
     m_web_ui_pages = make<WebUIPages>();
     m_web_ui_pages->register_page("bookmarks"_string, "Bookmarks"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
         return make<BookmarksPage>(web_ui_id);
+    });
+    m_web_ui_pages->register_page("passwords"_string, "Passwords"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
+        return make<PasswordsPage>(web_ui_id);
     });
     m_web_ui_pages->register_page("history"_string, "History"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
         return make<HistoryPage>(web_ui_id, is_private);

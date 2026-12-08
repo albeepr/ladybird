@@ -24,6 +24,8 @@ add_library(ladybird_impl STATIC
     Bookmarks.cpp
     BookmarksBar.cpp
     BookmarksPage.cpp
+    PasswordStore.cpp
+    PasswordsPage.cpp
     DownloadPresentation.cpp
     DownloadsPage.cpp
     BrowserWindow.cpp
