@@ -75,7 +75,7 @@ static constexpr auto USER_CHROME_CSS = R"~~~(
 
 static LexicalPath const& profile_directory()
 {
-    static NeverDestroyed<LexicalPath> path = LexicalPath::join(Core::StandardPaths::user_data_directory(), "Ladybird"sv, "DevTools"sv, "firefox-profile"sv);
+    static NeverDestroyed<LexicalPath> path = LexicalPath::join(Core::StandardPaths::user_data_directory(), "Lockedemus"sv, "DevTools"sv, "firefox-profile"sv);
     return *path;
 }
 
@@ -212,16 +212,16 @@ static ErrorOr<LexicalPath> ensure_confined_firefox_profile(FirefoxInstallation 
             .arguments = arguments,
         }));
         if (TRY(process.wait_for_termination()) != 0)
-            return Error::from_string_literal("Firefox failed to create the Ladybird DevTools profile");
+            return Error::from_string_literal("Firefox failed to create the Lockedemus DevTools profile");
 
         profile = TRY(find_firefox_profile(*installation.profiles_ini, PROFILE_NAME));
         if (!profile.has_value())
-            return Error::from_string_literal("Firefox did not register the Ladybird DevTools profile");
+            return Error::from_string_literal("Firefox did not register the Lockedemus DevTools profile");
     }
 
     auto profiles_directory = LexicalPath { installation.profiles_ini->dirname() };
     if (!profile->is_child_of(profiles_directory))
-        return Error::from_string_literal("The Ladybird DevTools profile is outside the Firefox sandbox");
+        return Error::from_string_literal("The Lockedemus DevTools profile is outside the Firefox sandbox");
 
     return profile.release_value();
 }

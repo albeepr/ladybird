@@ -22,7 +22,7 @@ if (APPLE)
     # NB: The application bundle is put together here rather than by CMake, which would name the bundle after the
     #     executable. The executable shares its lowercase name with the other platforms, so that pgrep finds it along
     #     with the helpers, which live next to it.
-    set(LADYBIRD_BUNDLE_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird.app")
+    set(LADYBIRD_BUNDLE_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Lockedemus.app")
 endif()
 
 if (APPLE AND LADYBIRD_ENABLE_SPARKLE)

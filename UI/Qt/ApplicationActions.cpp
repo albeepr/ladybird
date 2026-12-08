@@ -706,7 +706,7 @@ void Application::create_help_actions()
     update_review_crash_reports_action();
     m_help_menu->addSeparator();
 
-    add_menu_action(*m_help_menu, "About Ladybird"sv, [this]() {
+    add_menu_action(*m_help_menu, "About Lockedemus"sv, [this]() {
         activate_or_open_tab_with_url(URL::about_version());
     });
 

@@ -131,7 +131,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::ShowAdvancedDebugMenu,
         .name = "debug.ui.show_advanced_debug_menu"sv,
         .title = "Show Debug menu"sv,
-        .description = "Show the Debug menu, with tools for inspecting Ladybird itself."sv,
+        .description = "Show the Debug menu, with tools for inspecting Lockedemus itself."sv,
         .default_value = false,
         .array_element_type = {},
     },
@@ -219,7 +219,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::OfferToTrustSelfSignedCertificates,
         .name = "security.certificates.offer_to_trust_self_signed"sv,
         .title = "Offer to trust self-signed certificates"sv,
-        .description = "When a site presents a self-signed certificate, ask whether to trust it until Ladybird is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
+        .description = "When a site presents a self-signed certificate, ask whether to trust it until Lockedemus is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
         .default_value = false,
         .array_element_type = {},
     },
@@ -227,7 +227,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::OfferToTrustInvalidCertificates,
         .name = "security.certificates.offer_to_trust_invalid"sv,
         .title = "Offer to trust any certificate that fails verification"sv,
-        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Ladybird doesn't trust. Any of these may mean someone is intercepting the connection."sv,
+        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Lockedemus doesn't trust. Any of these may mean someone is intercepting the connection."sv,
         .default_value = false,
         .array_element_type = {},
         .depends_on = ConfigVariableID::OfferToTrustSelfSignedCertificates,
@@ -778,7 +778,7 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
 
     auto settings_json = read_json_file(settings.m_settings_path);
     if (settings_json.is_error()) {
-        warnln("Unable to read Ladybird settings: {}", settings_json.error());
+        warnln("Unable to read Lockedemus settings: {}", settings_json.error());
         return settings;
     }
 
@@ -1785,7 +1785,7 @@ void Settings::persist_settings()
 
     if (!m_settings_path.is_empty()) {
         if (auto result = write_settings_file(settings); result.is_error())
-            warnln("Unable to persist Ladybird settings: {}", result.error());
+            warnln("Unable to persist Lockedemus settings: {}", result.error());
     }
 
     if (on_persist)

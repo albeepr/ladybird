@@ -480,7 +480,7 @@ HELPER_EXECUTABLE_NAMES = {
 def executable_path(host_system: HostSystem, build_dir: Path, target: str) -> Path:
     name = HELPER_EXECUTABLE_NAMES.get(target, target)
     if host_system == HostSystem.macOS and (target == "ladybird" or target in HELPER_EXECUTABLE_NAMES):
-        return build_dir.joinpath("bin", "Ladybird.app", "Contents", "MacOS", name)
+        return build_dir.joinpath("bin", "Lockedemus.app", "Contents", "MacOS", name)
     # Elsewhere, the helpers are built into libexec, except on Windows, where everything is next to the browser.
     if host_system != HostSystem.Windows and target in HELPER_EXECUTABLE_NAMES and target != "WebDriver":
         return build_dir.joinpath("libexec", name)
@@ -513,7 +513,7 @@ def debug_main(host_system: HostSystem, build_dir: Path, target: str, debugger: 
         gdb_args.extend(["-ex" if debugger == "gdb" else "-o", cmd])
 
     if target == "ladybird" and host_system == HostSystem.macOS:
-        gdb_args.append(str(build_dir.joinpath("bin", "Ladybird.app")))
+        gdb_args.append(str(build_dir.joinpath("bin", "Lockedemus.app")))
     elif host_system == HostSystem.Windows:
         gdb_args.append(str(build_dir.joinpath("bin", HELPER_EXECUTABLE_NAMES.get(target, target) + ".exe")))
     else:
@@ -530,7 +530,7 @@ def profile_main(host_system: HostSystem, build_dir: Path, target: str, args: li
     valgrind_args = ["valgrind", "--tool=callgrind", "--instr-atstart=yes"]
 
     if target == "ladybird" and host_system == HostSystem.macOS:
-        valgrind_args.append(str(build_dir.joinpath("bin", "Ladybird.app")))
+        valgrind_args.append(str(build_dir.joinpath("bin", "Lockedemus.app")))
     else:
         valgrind_args.append(str(executable_path(host_system, build_dir, target)))
 
