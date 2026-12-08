@@ -66,6 +66,7 @@ class Application final
     , public WebView::CrashReportOutboxObserver {
     friend class Bookmarks;
     friend class BookmarksPage;
+    friend class PasswordsPage;
     friend class RemoteDownloads;
     friend class RemoteView;
     friend class HubConnection;
