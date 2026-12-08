@@ -170,6 +170,9 @@ ErrorOr<void> RequestServerManager::launch_process(RequestServerInstance& instan
         auto instance = weak_instance.strong_ref();
         if (!instance || !instance->has_client(client_id))
             return true;
+        // Lockedemus: privacy. HTTPS-only treats every host it applies to as a known HSTS host.
+        if (Application::settings().https_only_applies_to(host))
+            return true;
         return instance->session().hsts_store->is_known_hsts_host(host);
     };
     control_client->on_rejected_certificate = [weak_instance](ByteString const& host, u16 port, ByteString const& fingerprint, Requests::CertificateError errors, ByteString const& details) {

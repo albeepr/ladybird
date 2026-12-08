@@ -87,6 +87,9 @@ static constexpr auto SITE_SETTING_SITE_FILTERS_KEY = "siteFilters"sv;
 static constexpr auto AUTOPLAY_KEY = "autoplay"sv;
 
 static constexpr auto GLOBAL_PRIVACY_CONTROL_KEY = "globalPrivacyControl"sv;
+// Lockedemus: privacy. Present once a profile has had the privacy defaults of Lockedemus.
+static void apply_lockedemus_privacy_defaults(SettingsData&);
+static constexpr auto LOCKEDEMUS_PRIVACY_DEFAULTS_KEY = "lockedemusPrivacyDefaults"sv;
 static constexpr auto CRASH_REPORT_SENDING_KEY = "crashReportSending"sv;
 
 static constexpr auto BACKGROUND_NETWORKING_KEY = "backgroundNetworking"sv;
@@ -231,6 +234,23 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .default_value = false,
         .array_element_type = {},
         .depends_on = ConfigVariableID::OfferToTrustSelfSignedCertificates,
+    },
+    // Lockedemus: privacy.
+    {
+        .id = ConfigVariableID::HttpsOnly,
+        .name = "privacy.https_only"sv,
+        .title = "HTTPS-only mode"sv,
+        .description = "Connect to every site over a secure https connection, upgrading http links. Sites on your local network and the sites you trust (blocking switched off for the site) are left as they are. A site with no secure version won't load until you trust it."sv,
+        .default_value = true,
+        .array_element_type = {},
+    },
+    {
+        .id = ConfigVariableID::StripTrackingParameters,
+        .name = "privacy.strip_tracking_parameters"sv,
+        .title = "Remove tracking codes from links"sv,
+        .description = "Remove tracking codes such as utm_source, fbclid and gclid from the addresses of pages you open, so sites and advertisers can't follow where you came from."sv,
+        .default_value = true,
+        .array_element_type = {},
     },
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     {
@@ -628,6 +648,10 @@ void Settings::load_from_json(JsonValue const& json_value)
             }
         }
     }
+
+    // Lockedemus: privacy. A profile from before Lockedemus gets its privacy settings once.
+    if (!json.has(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY))
+        apply_lockedemus_privacy_defaults(*this);
 }
 
 Settings Settings::create_from_json(JsonValue const& json)
@@ -815,6 +839,7 @@ void Settings::reset_to_defaults()
     add_list("easyList"sv, "EasyList"sv, "Blocks advertising on English-language websites."sv, "https://easylist.to/easylist/easylist.txt"sv);
     add_list("easyPrivacy"sv, "EasyPrivacy"sv, "Blocks tracking scripts, pixels, and other tracking requests."sv, "https://easylist.to/easylist/easyprivacy.txt"sv);
     add_list("easyListCookie"sv, "EasyList Cookie List"sv, "Blocks cookie banners and other cookie notices."sv, "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"sv);
+    add_list("peterLowe"sv, "Peter Lowe's Blocklist"sv, "Blocks known ad and tracking servers."sv, "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext"sv);
     add_list("fanboyAnnoyances"sv, "Fanboy's Annoyance List"sv, "Blocks pop-ups, social widgets, newsletters, and other annoyances."sv, "https://secure.fanboy.co.nz/fanboy-annoyance.txt"sv);
     add_list("fanboySocial"sv, "Fanboy's Social Blocking List"sv, "Blocks social media widgets and other social content."sv, "https://easylist.to/easylist/fanboy-social.txt"sv);
     add_list("adblockWarningRemoval"sv, "Adblock Warning Removal List"sv, "Blocks warnings aimed at people who use a content blocker."sv, "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt"sv);
@@ -839,6 +864,8 @@ void Settings::reset_to_defaults()
     add_list("listeFR"sv, "Liste FR"sv, "Blocks advertising on French websites."sv, "https://easylist-downloads.adblockplus.org/liste_fr.txt"sv, ListCategory::Language);
     add_list("roList"sv, "ROList"sv, "Blocks advertising on Romanian websites."sv, "https://zoso.ro/pages/rolist.txt"sv, ListCategory::Language);
     add_list("ruAdList"sv, "RU AdList"sv, "Blocks advertising on Russian and Ukrainian websites."sv, "https://easylist-downloads.adblockplus.org/ruadlist.txt"sv, ListCategory::Language);
+
+    apply_lockedemus_privacy_defaults(*this); // new profiles
 }
 
 JsonValue Settings::serialize_json() const
@@ -960,6 +987,7 @@ JsonValue Settings::serialize_json() const
     }
 
     settings.set(GLOBAL_PRIVACY_CONTROL_KEY, m_global_privacy_control == GlobalPrivacyControl::Yes);
+    settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 1);
     settings.set(CRASH_REPORT_SENDING_KEY, crash_report_sending_to_string(m_crash_report_sending));
 
     JsonObject background_network_features;
@@ -1642,6 +1670,55 @@ Optional<ContentBlockerList const&> Settings::content_blocker_list(StringView id
             return list;
     }
     return {};
+}
+
+// Lockedemus: privacy.
+static void apply_lockedemus_privacy_defaults(SettingsData& data)
+{
+    data.m_content_blocker_enabled = true;
+    data.m_filter_list_updates_enabled = true;
+    for (auto& list : data.m_content_blocker_lists) {
+        if (list.identifier.is_one_of("easyList"sv, "easyPrivacy"sv, "easyListCookie"sv, "peterLowe"sv))
+            list.enabled = true;
+    }
+    data.m_global_privacy_control = GlobalPrivacyControl::Yes;
+    data.m_crash_report_sending = CrashReportSending::NeverSend;
+}
+
+static bool is_local_network_host(StringView host)
+{
+    if (host.is_empty() || host == "localhost"sv)
+        return true;
+    for (auto suffix : { ".localhost"sv, ".local"sv, ".test"sv, ".internal"sv, ".lan"sv, ".home.arpa"sv, ".home"sv }) {
+        if (host.ends_with(suffix))
+            return true;
+    }
+    // An IPv6 address, or an IPv4 address (digits and dots only).
+    if (host.contains(':') || host.starts_with('['))
+        return true;
+    return all_of(host.bytes(), [](u8 byte) { return is_ascii_digit(byte) || byte == '.'; });
+}
+
+static bool config_flag(JsonValue const& value)
+{
+    return value.is_bool() && value.as_bool();
+}
+
+bool Settings::https_only_applies_to(StringView host) const
+{
+    if (!config_flag(config_variable(ConfigVariableID::HttpsOnly)))
+        return false;
+    auto lowercase = host.to_ascii_lowercase_string();
+    if (is_local_network_host(lowercase))
+        return false;
+    return content_blocker_enabled_for_site(lowercase);
+}
+
+bool Settings::strips_tracking_parameters_for(StringView host) const
+{
+    if (!config_flag(config_variable(ConfigVariableID::StripTrackingParameters)))
+        return false;
+    return content_blocker_enabled_for_site(host.to_ascii_lowercase_string());
 }
 
 bool Settings::content_blocker_enabled_for_site(StringView site) const

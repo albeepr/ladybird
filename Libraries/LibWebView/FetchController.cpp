@@ -13,6 +13,7 @@
 #include <LibFetch/Fetch/Engine/EngineEventSink.h>
 #include <LibFetch/Fetch/Engine/InlineFetchExecutor.h>
 #include <LibFetch/Fetch/Engine/KnownHSTSHostProvider.h>
+#include <LibWebView/Application.h>
 #include <LibFetch/Fetch/Engine/NetworkActivityObservers.h>
 #include <LibFetch/Fetch/Engine/NetworkLoadRequest.h>
 #include <LibFetch/Fetch/Engine/NetworkTransportHandle.h>
@@ -57,6 +58,9 @@ public:
     virtual Optional<bool> known_answer(String const& host) const override
     {
         if (HTTP::HSTSPreloadData::the().is_known_preloaded_hsts_host(host.to_ascii_lowercase()))
+            return true;
+        // Lockedemus: privacy. HTTPS-only.
+        if (Application::settings().https_only_applies_to(host))
             return true;
         auto session = m_session.strong_ref();
         return session && session->hsts_store && session->hsts_store->is_known_hsts_host(host);

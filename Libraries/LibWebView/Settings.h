@@ -178,6 +178,9 @@ enum class ConfigVariableID : u8 {
     DisableHighDynamicRangeSurfaces,
     OfferToTrustSelfSignedCertificates,
     OfferToTrustInvalidCertificates,
+    // Lockedemus: privacy.
+    HttpsOnly,
+    StripTrackingParameters,
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     UpdateCheckInterval,
 #endif
@@ -385,6 +388,10 @@ public:
 
     HashTable<String> const& content_blocker_disabled_sites() const { return m_content_blocker_disabled_sites; }
     bool content_blocker_enabled_for_site(StringView) const;
+    // Lockedemus: privacy. Whether a request to the host is upgraded to https, and whether links to it lose their
+    // tracking codes. Neither applies to a trusted site, one where the user switched blocking off.
+    bool https_only_applies_to(StringView host) const;
+    bool strips_tracking_parameters_for(StringView host) const;
     ErrorOr<void> set_content_blocker_enabled_for_site(StringView, bool enabled);
 
     Vector<ContentBlockerList> const& content_blocker_lists() const { return m_content_blocker_lists; }

@@ -17,10 +17,67 @@
 #include <LibWebView/CanonicalNavigable.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/CanonicalWindow.h>
+#include <LibWebView/Application.h>
 #include <LibWebView/NavigationRequest.h>
 #include <LibWebView/ServiceWorkerRegistry.h>
 
 namespace WebView {
+
+// Lockedemus: privacy. Tracking codes that ad networks and newsletters add to links, which the page itself never needs.
+static bool is_tracking_parameter(StringView name, bool host_uses_share_ids)
+{
+    if (name.starts_with("utm_"sv) || name.starts_with("_hs"sv) || name.starts_with("__hs"sv))
+        return true;
+    if (name.is_one_of("fbclid"sv, "gclid"sv, "gclsrc"sv, "dclid"sv, "gbraid"sv, "wbraid"sv, "msclkid"sv, "mc_cid"sv, "mc_eid"sv,
+            "igshid"sv, "yclid"sv, "ttclid"sv, "twclid"sv, "li_fat_id"sv, "mkt_tok"sv, "oly_anon_id"sv, "oly_enc_id"sv, "vero_id"sv,
+            "vero_conv"sv, "rb_clickid"sv, "s_cid"sv, "srsltid"sv, "hsctatracking"sv, "ref_src"sv, "ref_url"sv, "_openstat"sv,
+            "wickedid"sv, "irclickid"sv, "epik"sv, "pk_campaign"sv, "pk_kwd"sv, "piwik_campaign"sv, "mtm_campaign"sv))
+        return true;
+    // YouTube and Spotify put a share id on the links that people share.
+    return host_uses_share_ids && name == "si"sv;
+}
+
+static URL::URL without_tracking_parameters(URL::URL const& url)
+{
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return url;
+    auto query = url.query();
+    if (!query.has_value() || query->is_empty())
+        return url;
+
+    auto host = ByteString::formatted("{}", url.serialized_host()).to_lowercase();
+    if (!Application::settings().strips_tracking_parameters_for(host))
+        return url;
+    bool host_uses_share_ids = false;
+    for (auto site : { "youtube.com"sv, "youtu.be"sv, "spotify.com"sv }) {
+        if (host == site || host.ends_with(ByteString::formatted(".{}", site)))
+            host_uses_share_ids = true;
+    }
+
+    Vector<StringView> kept;
+    bool removed_any = false;
+    for (auto part : query->split_view('&', SplitBehavior::KeepEmpty)) {
+        auto name = part;
+        if (auto equals = part.find('='); equals.has_value())
+            name = part.substring_view(0, *equals);
+        if (is_tracking_parameter(name.to_ascii_lowercase_string(), host_uses_share_ids)) {
+            removed_any = true;
+            continue;
+        }
+        kept.append(part);
+    }
+    if (!removed_any)
+        return url;
+
+    auto cleaned = url;
+    if (kept.is_empty()) {
+        cleaned.set_query({});
+    } else {
+        auto joined = ByteString::join('&', kept);
+        cleaned.set_query(joined.view());
+    }
+    return cleaned;
+}
 
 static bool is_potentially_trustworthy(URL::Origin const& origin)
 {
@@ -162,7 +219,7 @@ ErrorOr<NonnullRefPtr<Web::Fetch::Infrastructure::Request>> create_a_navigation_
     //    policy container: sourceSnapshotParams's source policy container
     //    traversable for user prompts: navigable's top-level traversable
     auto request = Web::Fetch::Infrastructure::Request::create();
-    request->set_url(entry.url);
+    request->set_url(without_tracking_parameters(entry.url)); // Lockedemus: privacy.
     if (fetch_client.has_value())
         request->set_client(Web::HTML::RemoteEnvironmentSettings::create(*fetch_client));
     request->set_destination(Web::Fetch::Infrastructure::Request::Destination::Document);

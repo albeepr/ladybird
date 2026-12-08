@@ -116,7 +116,8 @@ fn masked_string_parameter(context: &ContextState, cx: &CallContext, pname: u32)
 fn unmasked_vendor(context: &ContextState, cx: &CallContext) -> Value {
     let vendor = context.proxy.get_string(GL_VENDOR);
     let text: Option<&str> = match navigator_compatibility_mode() {
-        NavigatorCompatibilityMode::WebKit if cfg!(target_os = "macos") => Some("Apple Inc."),
+        // Lockedemus: privacy. Every Mac names its GPU as Safari does, so the GPU model can't identify the machine.
+        _ if cfg!(target_os = "macos") => Some("Apple Inc."),
         NavigatorCompatibilityMode::Gecko => gpu_vendor_name(&vendor, &context.proxy.get_string(GL_RENDERER)),
         _ => None,
     };
@@ -130,7 +131,7 @@ fn unmasked_vendor(context: &ContextState, cx: &CallContext) -> Value {
 /// there, and one claiming Gecko answers with a representative device of the GPU's family.
 fn unmasked_renderer(context: &ContextState, cx: &CallContext) -> Value {
     match navigator_compatibility_mode() {
-        NavigatorCompatibilityMode::WebKit if cfg!(target_os = "macos") => {
+        _ if cfg!(target_os = "macos") => {
             string_value(cx, Utf16String::from_ascii(b"Apple GPU"))
         }
         NavigatorCompatibilityMode::Gecko => string_value(cx, sanitized_renderer(context)),

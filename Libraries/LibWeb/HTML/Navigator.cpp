@@ -317,7 +317,8 @@ bool web_html_global_privacy_control_enabled()
 
 u32 web_html_hardware_concurrency()
 {
-    return Core::System::hardware_concurrency();
+    // Lockedemus: privacy. Every Mac reports the same number of cores, so the count can't help tell machines apart.
+    return 8;
 }
 
 u64 web_html_physical_memory_bytes()
