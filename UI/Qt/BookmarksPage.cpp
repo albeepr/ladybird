@@ -31,6 +31,10 @@ void BookmarksPage::received_message(String const& name, JsonValue const& data)
         load_bookmarks();
     else if (name == "moveItem"sv)
         move_item(data);
+    else if (name == "moveItems"sv)
+        move_items(data);
+    else if (name == "removeItems"sv)
+        remove_items(data);
     else if (name == "newFolder"sv)
         new_folder(data);
     else if (name == "showContextMenu"sv)
@@ -69,6 +73,40 @@ void BookmarksPage::move_item(JsonValue const& data)
 
     auto target_folder_id = object.get_string("targetFolderId"sv);
     Application::bookmark_store().move_item(*id, target_folder_id, *index);
+}
+
+// Lockedemus multi-select: moves each listed item to the end of the target folder, keeping their order.
+void BookmarksPage::move_items(JsonValue const& data)
+{
+    if (!data.is_object())
+        return;
+    auto const& object = data.as_object();
+
+    auto ids = object.get_array("ids"sv);
+    if (!ids.has_value())
+        return;
+
+    auto target_folder_id = object.get_string("targetFolderId"sv);
+    for (auto const& value : ids->values()) {
+        if (!value.is_string())
+            continue;
+        Application::bookmark_store().move_item(value.as_string(), target_folder_id, NumericLimits<size_t>::max());
+    }
+}
+
+void BookmarksPage::remove_items(JsonValue const& data)
+{
+    if (!data.is_object())
+        return;
+
+    auto ids = data.as_object().get_array("ids"sv);
+    if (!ids.has_value())
+        return;
+
+    for (auto const& value : ids->values()) {
+        if (value.is_string())
+            Application::bookmark_store().remove_item(value.as_string());
+    }
 }
 
 void BookmarksPage::new_folder(JsonValue const& data)

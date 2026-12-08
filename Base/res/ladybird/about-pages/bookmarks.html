@@ -269,6 +269,56 @@
                 text-align: center;
                 font-size: 13px;
             }
+
+            /* Lockedemus multi-select */
+            .select-box {
+                position: relative;
+                z-index: 1;
+                flex-shrink: 0;
+                width: 16px;
+                height: 16px;
+                margin: 0;
+                opacity: 0;
+                cursor: pointer;
+            }
+
+            .row:hover .select-box,
+            .select-box:focus-visible,
+            body.selecting .select-box {
+                opacity: 1;
+            }
+
+            .row.selected,
+            .row.selected:hover {
+                background-color: var(--information, rgba(10, 122, 255, 0.18));
+            }
+
+            .selection-bar {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin: 0 0 10px;
+                padding: 8px 12px;
+                border-radius: 8px;
+                background-color: var(--control);
+                font-size: 13px;
+            }
+
+            .selection-bar.hidden {
+                display: none;
+            }
+
+            .selection-bar .selection-count {
+                flex: 1;
+                font-weight: 600;
+            }
+
+            .selection-bar select {
+                height: 28px;
+                padding: 0 8px;
+                border-radius: 6px;
+                font: inherit;
+            }
         </style>
     </head>
     <body>
@@ -316,6 +366,17 @@
                 <input type="file" id="import-file" accept=".html,text/html" hidden />
             </header>
 
+            <!-- Lockedemus multi-select -->
+            <div class="selection-bar hidden" id="selection-bar" role="toolbar" aria-label="Selected bookmarks">
+                <span class="selection-count" id="selection-count">0 selected</span>
+                <select id="move-to-select" aria-label="Move selected to folder">
+                    <option value="" selected>Move to folder…</option>
+                </select>
+                <button class="secondary-button" id="delete-selected-button">Delete</button>
+                <button class="secondary-button" id="select-all-button">Select all</button>
+                <button class="secondary-button" id="clear-selection-button">Done</button>
+            </div>
+
             <div class="rows" id="rows" role="list"></div>
         </main>
 
@@ -329,6 +390,10 @@
             let CURRENT_FOLDER_ID = null;
             let DRAGGED_ITEM_ID = null;
             let SEARCH_QUERY = "";
+            // Lockedemus multi-select: ids of the selected rows, and the row last clicked for Shift-click ranges.
+            const SELECTED = new Set();
+            let LAST_SELECTED_INDEX = null;
+            let VISIBLE_IDS = [];
 
             const foldersNav = document.getElementById("folders");
             const rowsContainer = document.getElementById("rows");
@@ -517,6 +582,26 @@
             function renderRow(item, parentId, index) {
                 const row = createElement("div", { className: "row" });
                 row.setAttribute("role", "listitem");
+                VISIBLE_IDS.push(item.id);
+                const selectBox = createElement("input", { type: "checkbox", className: "select-box" });
+                selectBox.checked = SELECTED.has(item.id);
+                selectBox.setAttribute("aria-label", `Select ${item.title || item.url || "folder"}`);
+                if (selectBox.checked) row.classList.add("selected");
+                selectBox.addEventListener("click", event => {
+                    event.stopPropagation();
+                    const position = VISIBLE_IDS.indexOf(item.id);
+                    if (event.shiftKey && LAST_SELECTED_INDEX !== null) {
+                        const [from, to] = [Math.min(LAST_SELECTED_INDEX, position), Math.max(LAST_SELECTED_INDEX, position)];
+                        for (const id of VISIBLE_IDS.slice(from, to + 1)) SELECTED.add(id);
+                    } else if (selectBox.checked) {
+                        SELECTED.add(item.id);
+                    } else {
+                        SELECTED.delete(item.id);
+                    }
+                    LAST_SELECTED_INDEX = position;
+                    render();
+                });
+                row.append(selectBox);
 
                 if (item.type === "folder") {
                     row.append(createElement("span", { className: "favicon", innerHTML: FOLDER_SVG }));
@@ -559,6 +644,7 @@
             }
 
             function render() {
+                VISIBLE_IDS = [];
                 for (const link of foldersNav.querySelectorAll(".folder-link")) link.remove();
                 renderFolderLink(null, 0);
 
@@ -591,6 +677,112 @@
                 items.forEach((item, index) => renderRow(item, CURRENT_FOLDER_ID, index));
             }
             const renderTree = render;
+
+            // ---------------- Lockedemus multi-select
+            const selectionBar = document.getElementById("selection-bar");
+            const selectionCount = document.getElementById("selection-count");
+            const moveToSelect = document.getElementById("move-to-select");
+            const BAR_VALUE = "__bookmarks_bar__";
+
+            function allIds(items, result = new Set()) {
+                for (const item of items) {
+                    result.add(item.id);
+                    if (item.type === "folder") allIds(item.children || [], result);
+                }
+                return result;
+            }
+
+            // Selected items whose own folder isn't also selected: moving a folder already takes what's in it.
+            function topLevelSelection(items = BOOKMARKS, insideSelected = false, result = []) {
+                for (const item of items) {
+                    const selected = SELECTED.has(item.id);
+                    if (selected && !insideSelected) result.push(item);
+                    if (item.type === "folder") topLevelSelection(item.children || [], insideSelected || selected, result);
+                }
+                return result;
+            }
+
+            function containsFolder(item, folderId) {
+                if (item.type !== "folder") return false;
+                if (item.id === folderId) return true;
+                return (item.children || []).some(child => containsFolder(child, folderId));
+            }
+
+            function addFolderOptions(items, depth) {
+                for (const item of items) {
+                    if (item.type !== "folder") continue;
+                    const option = createElement("option", {
+                        value: item.id,
+                        textContent: `${"\u2003".repeat(depth)}${item.title || "(no title)"}`,
+                    });
+                    moveToSelect.append(option);
+                    addFolderOptions(item.children || [], depth + 1);
+                }
+            }
+
+            function updateSelectionBar() {
+                const existing = allIds(BOOKMARKS);
+                for (const id of [...SELECTED]) if (!existing.has(id)) SELECTED.delete(id);
+
+                document.body.classList.toggle("selecting", SELECTED.size > 0);
+                selectionBar.classList.toggle("hidden", SELECTED.size === 0);
+                selectionCount.textContent = `${SELECTED.size} selected`;
+
+                moveToSelect.replaceChildren(
+                    createElement("option", { value: "", textContent: "Move to folder…", selected: true }),
+                    createElement("option", { value: BAR_VALUE, textContent: "Bookmarks bar" })
+                );
+                addFolderOptions(BOOKMARKS, 1);
+            }
+
+            const originalRender = render;
+            render = function () {
+                originalRender();
+                updateSelectionBar();
+            };
+
+            moveToSelect.addEventListener("change", () => {
+                const value = moveToSelect.value;
+                if (!value) return;
+                const targetFolderId = value === BAR_VALUE ? null : value;
+                const ids = topLevelSelection()
+                    .filter(item => item.id !== targetFolderId && !containsFolder(item, targetFolderId))
+                    .map(item => item.id);
+                if (ids.length > 0) ladybird.sendMessage("moveItems", { ids, targetFolderId });
+                SELECTED.clear();
+                LAST_SELECTED_INDEX = null;
+                render();
+            });
+
+            document.getElementById("delete-selected-button").addEventListener("click", () => {
+                const items = topLevelSelection();
+                if (items.length === 0) return;
+                const folders = items.filter(item => item.type === "folder").length;
+                const what = items.length === 1 ? "this item" : `these ${items.length} items`;
+                const extra = folders > 0 ? " Folders are deleted with everything in them." : "";
+                if (!window.confirm(`Delete ${what}?${extra}`)) return;
+                ladybird.sendMessage("removeItems", { ids: items.map(item => item.id) });
+                SELECTED.clear();
+                LAST_SELECTED_INDEX = null;
+            });
+
+            document.getElementById("select-all-button").addEventListener("click", () => {
+                for (const id of VISIBLE_IDS) SELECTED.add(id);
+                render();
+            });
+
+            document.getElementById("clear-selection-button").addEventListener("click", () => {
+                SELECTED.clear();
+                LAST_SELECTED_INDEX = null;
+                render();
+            });
+
+            document.addEventListener("keydown", event => {
+                if (event.key === "Escape" && SELECTED.size > 0) {
+                    SELECTED.clear();
+                    render();
+                }
+            });
 
             rowsContainer.addEventListener("dragover", event => {
                 if (!DRAGGED_ITEM_ID) return;
