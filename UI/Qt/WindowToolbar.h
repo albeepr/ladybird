@@ -101,6 +101,7 @@ public:
     void show_downloads_popover();
     void update_downloads_button();
     void update_feedback_button();
+    void update_home_button();
     // Lockedemus: toolbar.
     void update_lockedemus_buttons();
 
@@ -179,6 +180,8 @@ private:
     QAction* m_reload_bypassing_cache_action { nullptr };
     QAction* m_stop_action { nullptr };
     ReloadButton* m_reload_button { nullptr };
+    QAction* m_home_action { nullptr };
+    QToolButton* m_home_button { nullptr };
 
     DownloadsButton* m_downloads_button { nullptr };
     // Lockedemus: toolbar. Reader mode, blocking with its count, dark mode for the site, Picture in Picture.
