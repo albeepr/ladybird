@@ -53,6 +53,8 @@ public:
     ErrorOr<void> set_rules_from_bytes(ReadonlyBytes);
 
     Utf16String cosmetic_style_sheet_for_url(URL::URL const&) const;
+    // Lockedemus: scriptlets. The script that the scriptlet rules for the URL make, run before the page's own.
+    Utf16String injected_script_for_url(URL::URL const&) const;
     Utf16String cosmetic_style_sheet_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString> classes, ReadonlySpan<Utf16FlyString> ids) const;
     bool has_generic_cosmetic_selectors_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString> classes, ReadonlySpan<Utf16FlyString> ids) const;
 

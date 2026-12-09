@@ -8022,9 +8022,27 @@ void Document::update_for_history_step_application(NonnullRefPtr<HTML::SessionHi
     }
 }
 
+// Lockedemus: scriptlets. Runs what the content blocker's scriptlet rules ask for on this document, before any of
+// its own scripts, as uBlock Origin does. Not on trusted sites, where the user switched blocking off.
+static void run_content_blocker_scriptlets(Document& document)
+{
+    auto const& url = document.url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return;
+    if (!document.content_blocking_enabled())
+        return;
+    auto source = ContentBlocker::the().injected_script_for_url(url);
+    if (source.is_empty())
+        return;
+    auto& settings = document.relevant_settings_object();
+    auto script = HTML::ClassicScript::create("lockedemus-scriptlets.js", move(source), settings, url);
+    (void)script->run();
+}
+
 void Document::set_ready_to_run_scripts()
 {
     m_ready_to_run_scripts = true;
+    run_content_blocker_scriptlets(*this);
     if (auto callback = m_deferred_parser_start) {
         m_deferred_parser_start = nullptr;
         callback->function()();

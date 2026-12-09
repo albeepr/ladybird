@@ -938,6 +938,19 @@ ErrorOr<bool> Application::load_content_blocker_lists()
     total_size += custom_filters.bytes().size();
     total_size += 1;
 
+    // Lockedemus: scriptlets. uBlock Origin's scriptlets, made on this Mac, follow the rules after a marker line.
+    static constexpr auto scriptlet_resources_marker = "!#lockedemus-scriptlet-resources\n"sv;
+    auto scriptlet_resources_path = LexicalPath::join(Core::StandardPaths::user_data_directory(), "Lockedemus"sv, "ScriptletResources.json"sv).string();
+    Optional<ByteBuffer> scriptlet_resources;
+    if (FileSystem::is_regular_file(scriptlet_resources_path)) {
+        if (auto file = Core::File::open(scriptlet_resources_path, Core::File::OpenMode::Read); !file.is_error()) {
+            if (auto contents = file.value()->read_until_eof(); !contents.is_error())
+                scriptlet_resources = contents.release_value();
+        }
+    }
+    if (scriptlet_resources.has_value())
+        total_size += scriptlet_resources_marker.length() + scriptlet_resources->size();
+
     if (total_size.has_overflow() || total_size.value() > maximum_combined_content_blocker_list_size)
         return Error::from_string_literal("Content blocker lists are too large");
 
@@ -955,6 +968,12 @@ ErrorOr<bool> Application::load_content_blocker_lists()
     custom_filters.bytes().copy_to(bytes.slice(offset));
     offset += custom_filters.bytes().size();
     bytes[offset++] = '\n';
+    if (scriptlet_resources.has_value()) {
+        scriptlet_resources_marker.bytes().copy_to(bytes.slice(offset));
+        offset += scriptlet_resources_marker.length();
+        scriptlet_resources->bytes().copy_to(bytes.slice(offset));
+        offset += scriptlet_resources->size();
+    }
     VERIFY(offset == bytes.size());
 
     if (m_content_blocker_list_buffer.has_value() && m_content_blocker_list_buffer->bytes() == blocker_list_buffer.bytes())

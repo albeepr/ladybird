@@ -207,6 +207,20 @@ bool ContentBlocker::is_filtered(URL::URL const& url, URL::URL const& source_url
         request_type.bytes());
 }
 
+// Lockedemus: scriptlets.
+Utf16String ContentBlocker::injected_script_for_url(URL::URL const& url) const
+{
+    if (!has_cosmetic_rules())
+        return {};
+
+    auto url_string = serialized_url(url);
+    MutexLocker locker(m_mutex);
+    auto* engine = m_engine.load();
+    if (!engine)
+        return {};
+    return take_rust_utf16_string(ContentBlocking::FFI::rust_content_blocker_injected_script(engine, url_string.bytes()));
+}
+
 Utf16String ContentBlocker::cosmetic_style_sheet_for_url(URL::URL const& url) const
 {
     return cosmetic_style_sheet_for_url(url, {}, {});

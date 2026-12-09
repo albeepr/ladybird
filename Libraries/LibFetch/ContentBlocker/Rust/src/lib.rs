@@ -347,9 +347,26 @@ pub extern "C" fn rust_content_blocker_create(rules: ak::Span<'_, u8>) -> *mut C
             return std::ptr::null_mut();
         };
 
+        // Lockedemus: scriptlets. The scriptlet resources come after a marker line, as JSON.
+        const RESOURCES_MARKER: &str = "\n!#lockedemus-scriptlet-resources\n";
+        let (rules, resources) = match rules.find(RESOURCES_MARKER) {
+            Some(index) => (&rules[..index], Some(&rules[index + RESOURCES_MARKER.len()..])),
+            None => (rules, None),
+        };
+
         let mut filter_set = adblock::lists::FilterSet::new(false);
-        filter_set.add_filter_list(rules.to_string(), adblock::lists::ParseOptions::default());
-        let engine = adblock::engine::Engine::new_with_filter_set(filter_set);
+        // NB: The lists are ones the user chose, so their scriptlets that need trust (uBlock's "trusted-" ones) run.
+        let options = adblock::lists::ParseOptions {
+            permissions: adblock::resources::PermissionMask::from_bits(1),
+            ..Default::default()
+        };
+        filter_set.add_filter_list(rules.to_string(), options);
+        let mut engine = adblock::engine::Engine::new_with_filter_set(filter_set);
+        if let Some(resources) = resources
+            && let Ok(resources) = serde_json::from_str::<Vec<adblock::resources::Resource>>(resources.trim())
+        {
+            engine.use_resources(resources);
+        }
         let generic_selector_list_rules = GenericSelectorListRules::from_rules(rules);
         let engine = ContentBlockerEngine {
             engine,
@@ -452,6 +469,24 @@ pub extern "C" fn rust_content_blocker_has_generic_cosmetic_selectors(
         let classes: Vec<_> = classes.lines().collect();
         let ids: Vec<_> = ids.lines().collect();
         has_generic_cosmetic_selectors_for_url(engine, url, &classes, &ids)
+    })
+}
+
+/// Lockedemus: scriptlets. The script that the scriptlet rules for `url` make, or an empty string.
+/// C++ frees the returned string with `rust_content_blocker_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_content_blocker_injected_script(
+    engine: Option<&ContentBlockerEngine>,
+    url: ak::Span<'_, u8>,
+) -> ContentBlockerString {
+    abort_on_panic(|| {
+        let Some(engine) = engine else {
+            return string_to_ffi(String::new());
+        };
+        let Some(url) = as_str(url) else {
+            return string_to_ffi(String::new());
+        };
+        string_to_ffi(engine.engine.url_cosmetic_resources(url).injected_script)
     })
 }
 
