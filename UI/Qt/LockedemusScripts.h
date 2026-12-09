@@ -2972,8 +2972,9 @@ static constexpr StringView YOUTUBE_TOOLS_SCRIPT = R"LKDR(/*
         hideEndCards: true,
         hideShorts: false,
         cinema: false,
-        cinemaColor: "#05030f",
-        cinemaOpacity: 90,
+        cinemaGlow: "#7c5cff",
+        cinemaGlowSize: 60,
+        cinemaDim: 92,
         snapshotFormat: "png",
     };
     const S = Object.assign({}, DEFAULTS);
@@ -3058,9 +3059,8 @@ html.lkd-hide-endcards .ytp-ce-element, html.lkd-hide-endcards .ytp-endscreen-co
 html.lkd-hide-endcards .ytp-cards-button, html.lkd-hide-endcards .iv-branding, html.lkd-hide-endcards .annotation { display: none !important; }
 html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shelf-renderer[is-shorts],
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
-html.lkd-cinema, html.lkd-cinema body, html.lkd-cinema ytd-app, html.lkd-cinema #content, html.lkd-cinema ytd-page-manager,
-html.lkd-cinema ytd-watch-flexy, html.lkd-cinema #columns, html.lkd-cinema #primary, html.lkd-cinema #primary-inner,
-html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-full-bleed-container { background-color: #05030f !important; }
+#lkd-yt-glow { position: fixed; z-index: -1; pointer-events: none; display: none; border-radius: 8px; }
+html.lkd-cinema #lkd-yt-glow { display: block; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
 html.lkd-cinema tp-yt-app-drawer, html.lkd-cinema ytd-mini-guide-renderer, html.lkd-cinema #chat-container {
   opacity: .1 !important; transition: opacity .35s; }
@@ -3335,29 +3335,60 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         }
         const wantCinema = !!S.cinema && isWatch();
         h.classList.toggle("lkd-cinema", wantCinema);
-        const old = document.getElementById("lkd-yt-cinema");
-        if (old)
-            old.remove();
         if (wantCinema) {
-            // NB: The page itself is darkened and everything but the player faded, so nothing ever sits over the video.
-            const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaColor) ? S.cinemaColor : "#000000";
-            const dim = Math.max(0, Math.min(100, Number(S.cinemaOpacity) || 90));
+            // NB: The page goes near-black, everything but the player fades, and a glow of the chosen color sits behind
+            //     the player (below everything in the page), so nothing ever covers the video.
+            const dim = Math.max(0, Math.min(100, Number(S.cinemaDim) || 92));
             const rest = Math.max(0.03, 1 - dim / 100).toFixed(2);
-            const key = hex + "/" + rest;
             let style = document.getElementById("lkd-yt-cinema-style");
-            if (!style || style.dataset.key !== key) {
+            if (!style || style.dataset.key !== rest) {
                 if (!style) {
                     style = el("style", { id: "lkd-yt-cinema-style" });
                     (document.head || document.documentElement).appendChild(style);
                 }
-                style.dataset.key = key;
-                const pageParts = ["", " body", " ytd-app", " #content", " ytd-page-manager", " ytd-watch-flexy", " #columns", " #primary", " #primary-inner", " #full-bleed-container", " #player-full-bleed-container"];
+                style.dataset.key = rest;
+                const clearParts = [" body", " ytd-app", " #content", " ytd-page-manager", " ytd-watch-flexy", " #columns", " #primary", " #primary-inner",
+                    " #full-bleed-container", " #player-full-bleed-container", " #player-container-outer", " #player-container-inner", " #player-container", " #player"];
                 const fadeParts = [" #masthead-container", " ytd-masthead", " #secondary", " #below", " tp-yt-app-drawer", " ytd-mini-guide-renderer", " #chat-container"];
-                style.textContent = pageParts.map(s => "html.lkd-cinema" + s).join(", ") + " { background-color: " + hex + " !important; }\n"
+                style.textContent = "html.lkd-cinema { background: #0a0a0c !important; }\n"
+                    + clearParts.map(s => "html.lkd-cinema" + s).join(", ") + " { background: transparent !important; }\n"
                     + fadeParts.map(s => "html.lkd-cinema" + s).join(", ") + " { opacity: " + rest + " !important; }\n"
                     + fadeParts.map(s => "html.lkd-cinema" + s + ":hover").join(", ") + " { opacity: .85 !important; }\n";
             }
+            if (!document.getElementById("lkd-yt-glow"))
+                document.body.insertBefore(el("div", { id: "lkd-yt-glow" }), document.body.firstChild);
+            positionGlow();
+            if (!state.glowTimer)
+                state.glowTimer = setInterval(positionGlow, 250);
+        } else if (state.glowTimer) {
+            clearInterval(state.glowTimer);
+            state.glowTimer = null;
         }
+    }
+
+    function positionGlow() {
+        const glow = document.getElementById("lkd-yt-glow");
+        const p = player();
+        if (!glow || !p)
+            return;
+        const r = p.getBoundingClientRect();
+        if (!r.width || !r.height || S.cinemaGlow === "none") {
+            glow.style.boxShadow = "none";
+            glow.style.background = "transparent";
+            return;
+        }
+        const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaGlow) ? S.cinemaGlow : "#7c5cff";
+        const n = parseInt(hex.slice(1), 16);
+        const rgba = a => `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+        const size = Math.max(0, Math.min(100, Number(S.cinemaGlowSize) || 0));
+        const blur = Math.round(20 + size * 1.6);
+        const spread = Math.round(size * 0.35);
+        glow.style.left = r.left + "px";
+        glow.style.top = r.top + "px";
+        glow.style.width = r.width + "px";
+        glow.style.height = r.height + "px";
+        glow.style.background = rgba(0.9);
+        glow.style.boxShadow = size ? `0 0 ${blur}px ${spread}px ${rgba(0.85)}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba(0.4)}` : "none";
     }
 
     function clearSelection() {
@@ -3368,7 +3399,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         } catch (e) {}
     }
 
-    function setOption(key, value) {
+    function setOption(key, value, quiet) {
         S[key] = value;
         clearSelection();
         save();
@@ -3380,7 +3411,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         if (key === "cinema")
             osd(value ? "💡 Cinema mode on" : "Cinema mode off");
         refreshButtons();
-        refreshPanel();
+        if (!quiet)
+            refreshPanel();
     }
 
     // ------------------------------------------------------------------ Player buttons
@@ -3466,14 +3498,22 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             checkbox("autoTheater", "Open videos in the wide (theater) view"),
 
             el("h3", { text: "Cinema mode" }),
-            checkbox("cinema", "Darken the page around the video"),
+            checkbox("cinema", "Dark page with a glow around the video"),
+            el("div", { class: "lkd-note", text: "Glow color" }),
+            el("div", {}, [
+                ...["#7c5cff", "#39ff6a", "#00e5ff", "#2f7bff", "#ff3b3b", "#ff9f1a", "#ffe23b", "#ff4fd8", "#ffffff"].map(color =>
+                    el("button", { class: "lkd-b" + (S.cinemaGlow === color ? " lkd-on" : ""), title: color,
+                        style: `width:24px;height:20px;padding:0;background:${color};${S.cinemaGlow === color ? "outline:2px solid #fff;" : ""}`,
+                        onclick: () => setOption("cinemaGlow", color) })),
+                button("No glow", () => setOption("cinemaGlow", "none"), S.cinemaGlow === "none"),
+            ]),
             (() => {
-                const c = el("input", { type: "color", value: S.cinemaColor, oninput: e => setOption("cinemaColor", e.target.value) });
-                return el("label", { class: "lkd-row" }, [el("span", { text: "Light color" }), c]);
+                const c = el("input", { type: "color", value: /^#[0-9a-f]{6}$/i.test(S.cinemaGlow) ? S.cinemaGlow : "#7c5cff",
+                    onchange: e => setOption("cinemaGlow", e.target.value) });
+                return el("label", { class: "lkd-row" }, [el("span", { text: "Any color" }), c]);
             })(),
-            el("div", {}, ["#05030f", "#000000", "#1a0b3d", "#0b1f3d", "#3d0b2a", "#0b3d2e", "#3d2a0b", "#ffffff"].map(color =>
-                el("button", { class: "lkd-b", title: color, style: `width:24px;height:20px;padding:0;background:${color}`, onclick: () => setOption("cinemaColor", color) }))),
-            slider("Dimming", 40, 100, S.cinemaOpacity, val => setOption("cinemaOpacity", val)),
+            slider("Glow size", 0, 100, S.cinemaGlowSize, val => setOption("cinemaGlowSize", val, true)),
+            slider("Darkness", 50, 100, S.cinemaDim, val => setOption("cinemaDim", val, true)),
 
             el("h3", { text: "Repeat" }),
             el("div", {}, [
@@ -3677,6 +3717,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             togglePanel(false);
     }, true);
     document.addEventListener("yt-navigate-finish", () => setTimeout(tick, 250));
+    window.addEventListener("scroll", () => S.cinema && positionGlow(), { passive: true });
+    window.addEventListener("resize", () => S.cinema && positionGlow());
     setInterval(tick, 1000);
     tick();
 
