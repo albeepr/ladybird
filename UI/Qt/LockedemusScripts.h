@@ -3346,6 +3346,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             // NB: Let the player re-measure itself for the space it gained or lost.
             setTimeout(() => window.dispatchEvent(new Event("resize")), 300);
         }
+        applyFocusSpacing(focus, wide);
         if (S.night) {
             if (!h.hasAttribute("dark")) {
                 h.setAttribute("dark", "true");
@@ -3386,6 +3387,41 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             clearInterval(state.glowTimer);
             state.glowTimer = null;
         }
+    }
+
+    // With the top bar hidden in cinema mode, keep room above (and in wide view, below) the video for the glow.
+    function applyFocusSpacing(focus, wide) {
+        let room = 0;
+        if (focus && S.cinema && S.cinemaGlow !== "none") {
+            const size = Math.max(0, Math.min(100, Number(S.cinemaGlowSize) || 0));
+            const reach = 20 + size * 1.6 + size * 0.35;
+            room = size ? Math.round(Math.min(140, Math.max(36, reach * 0.6))) : 0;
+        }
+        const bleedHeight = room && wide ? Math.max(240, window.innerHeight - 2 * room) : 0;
+        const key = room + "/" + bleedHeight;
+        if (key === state.spacingKey)
+            return;
+        state.spacingKey = key;
+        const manager = $("ytd-page-manager") || document.getElementById("page-manager");
+        if (manager) {
+            if (room)
+                manager.style.setProperty("margin-top", room + "px", "important");
+            else
+                manager.style.removeProperty("margin-top");
+        }
+        const bleed = document.getElementById("full-bleed-container");
+        if (bleed) {
+            for (const property of ["height", "max-height", "min-height"]) {
+                if (bleedHeight)
+                    bleed.style.setProperty(property, property === "min-height" ? "0" : bleedHeight + "px", "important");
+                else
+                    bleed.style.removeProperty(property);
+            }
+        }
+        setTimeout(() => {
+            window.dispatchEvent(new Event("resize"));
+            positionGlow();
+        }, 200);
     }
 
     function positionGlow() {
@@ -3782,6 +3818,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         state.a = state.b = null;
         state.ambientFailed = false;
         state.ambient = null;
+        state.spacingKey = null;
         state.pauseUntil = Date.now() + 8000;
         const v = video();
         if (S.pauseOnOpen && v && !v.paused && v.currentTime < 5) {
@@ -3842,7 +3879,12 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
     }, true);
     document.addEventListener("yt-navigate-finish", () => setTimeout(tick, 250));
     window.addEventListener("scroll", () => S.cinema && positionGlow(), { passive: true });
-    window.addEventListener("resize", () => S.cinema && positionGlow());
+    window.addEventListener("resize", () => {
+        if (document.documentElement.classList.contains("lkd-focus"))
+            applyPage();
+        if (S.cinema)
+            positionGlow();
+    });
     // With the top bar hidden, bring it back while the mouse is at the very top of the window.
     document.addEventListener("mousemove", e => {
         const h = document.documentElement;
