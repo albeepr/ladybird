@@ -101,6 +101,8 @@ public:
     void show_downloads_popover();
     void update_downloads_button();
     void update_feedback_button();
+    // Lockedemus: toolbar.
+    void update_lockedemus_buttons();
 
 private:
     virtual bool event(QEvent*) override;
@@ -179,6 +181,11 @@ private:
     ReloadButton* m_reload_button { nullptr };
 
     DownloadsButton* m_downloads_button { nullptr };
+    // Lockedemus: toolbar. Reader mode, blocking with its count, dark mode for the site, Picture in Picture.
+    QToolButton* m_reader_button { nullptr };
+    QToolButton* m_blocking_button { nullptr };
+    QToolButton* m_dark_button { nullptr };
+    QToolButton* m_picture_in_picture_button { nullptr };
     QPointer<DownloadsPopover> m_downloads_popover;
     size_t m_completed_download_count { 0 };
 

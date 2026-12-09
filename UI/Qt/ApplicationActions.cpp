@@ -382,18 +382,14 @@ void Application::create_application_actions(PageOptions const& options)
     m_reader_mode_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y));
     m_force_dark_action = make_action("Dar&k Mode for All Websites"sv);
     m_force_dark_action->setCheckable(true);
-    {
-        auto const& enabled = settings().config_variable(WebView::ConfigVariableID::ForceDarkWebsites);
-        m_force_dark_action->setChecked(enabled.is_bool() && enabled.as_bool());
-    }
+    // Lockedemus: toolbar. The engine's own dark mode, which sites can still be switched out of one by one.
+    m_force_dark_action->setChecked(settings().content_settings().enable_force_dark);
     QObject::connect(m_force_dark_action, &QAction::toggled, m_application_menu_owner.ptr(), [this](bool checked) {
-        settings().set_config_variable("appearance.force_dark_websites"sv, JsonValue { checked });
-        if (auto* tab = active_tab()) {
-            if (checked)
-                tab->apply_dark_mode_for_websites();
-            else
-                tab->view().reload();
-        }
+        auto content_settings = settings().content_settings();
+        if (content_settings.enable_force_dark == checked)
+            return;
+        content_settings.enable_force_dark = checked;
+        settings().set_content_settings(move(content_settings));
     });
     m_screenshot_action = make_action("Take &Screenshot…"sv, [this]() {
         if (auto* tab = active_tab(); tab && tab->is_loaded())

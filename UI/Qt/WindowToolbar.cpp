@@ -19,6 +19,8 @@
 #include <UI/Qt/DownloadPresentation.h>
 #include <UI/Qt/ElidedLabel.h>
 #include <UI/Qt/FeedbackPopover.h>
+#include <UI/Qt/HubConnection.h>
+#include <UI/Qt/Tab.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
 #include <UI/Qt/LocationEdit.h>
@@ -479,6 +481,40 @@ static constexpr QSize TOOLBAR_BUTTON_SIZE { 32, 28 };
 // The downloads button appears at the end of the toolbar once there are downloads, and opens the list of them. While
 // they are under way, a ring around it fills as they progress, or turns while their progress is not known. A failed
 // download marks it with a dot until the list is looked at.
+// Lockedemus: toolbar. Picture in Picture: a screen with a small screen in its corner.
+static QIcon lockedemus_picture_in_picture_icon(QColor const& color)
+{
+    QIcon icon;
+    for (qreal device_pixel_ratio : { 1.0, 2.0, 3.0 }) {
+        QPixmap pixmap(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE) * device_pixel_ratio);
+        pixmap.setDevicePixelRatio(device_pixel_ratio);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.5));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(1.75, 3.25, 14.5, 11.5), 2.2, 2.2);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(color);
+        painter.drawRoundedRect(QRectF(8.5, 8.5, 6, 4.5), 1.2, 1.2);
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
+static QToolButton* create_lockedemus_button(QWidget* parent, QString const& name)
+{
+    auto* button = new ToolbarButton(parent);
+    button->setObjectName(QStringLiteral("LockedemusToolbarButton"));
+    button->setToolTip(name);
+    button->setAccessibleName(name);
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->set_size(TOOLBAR_BUTTON_SIZE);
+    return button;
+}
+
 class DownloadsButton final : public ToolbarButton {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -1235,6 +1271,44 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
     toolbar_container_layout->setSpacing(0);
     toolbar_container_layout->setContentsMargins(0, 0, 0, TOOLBAR_BOTTOM_LINE_HEIGHT);
 
+    // Lockedemus: toolbar.
+    m_reader_button = create_lockedemus_button(m_toolbar, QStringLiteral("Reader mode (\u21e7\u2318Y)"));
+    QObject::connect(m_reader_button, &QToolButton::clicked, this, [this] {
+        if (m_tab && m_tab->is_loaded())
+            m_tab->toggle_reader_mode();
+    });
+    m_blocking_button = create_lockedemus_button(m_toolbar, QStringLiteral("Blocking"));
+    m_blocking_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    QObject::connect(m_blocking_button, &QToolButton::clicked, this, [this] {
+        if (!m_tab || !m_tab->is_loaded())
+            return;
+        auto snapshot = m_tab->view().content_blocking_snapshot();
+        if (!snapshot.site.has_value() || !snapshot.can_toggle())
+            return;
+        if (Application::settings().set_content_blocker_enabled_for_site(*snapshot.site, !snapshot.enabled()).is_error())
+            return;
+        m_tab->view().reload();
+    });
+    m_dark_button = create_lockedemus_button(m_toolbar, QStringLiteral("Dark mode for this site"));
+    m_dark_button->setCheckable(true);
+    QObject::connect(m_dark_button, &QToolButton::clicked, this, [this] {
+        if (!m_tab || !m_tab->is_loaded() || m_is_private == WebView::IsPrivate::Yes)
+            return;
+        auto host = m_tab->view().current_host_for_settings();
+        if (host.is_empty())
+            return;
+        auto& settings = Application::settings();
+        settings.set_force_dark_for_host(host, !settings.force_dark_for_host(host));
+        update_lockedemus_buttons();
+    });
+    m_picture_in_picture_button = create_lockedemus_button(m_toolbar, QStringLiteral("Picture in Picture"));
+    QObject::connect(m_picture_in_picture_button, &QToolButton::clicked, this, [this] {
+        if (m_tab && m_tab->is_loaded())
+            HubConnection::the().async_view_do_context_menu_media_action(m_tab->view().view_id(), WebView::ContextMenuMediaAction::TogglePictureInPicture);
+    });
+    if (auto* force_dark_action = Application::the().force_dark_action())
+        QObject::connect(force_dark_action, &QAction::toggled, this, [this] { update_lockedemus_buttons(); });
+
     m_downloads_button = new DownloadsButton(m_toolbar);
     QObject::connect(m_downloads_button, &QToolButton::clicked, this, [this] {
         // NB: The button only stays checked while the list is open, which showing it sees to.
@@ -1446,6 +1520,11 @@ void WindowToolbar::lay_out_as_row()
     toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
     m_navigation_buttons->show();
     toolbar_layout->addWidget(&field_slot(), 1);
+    // Lockedemus: toolbar.
+    toolbar_layout->addWidget(m_reader_button, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_blocking_button, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_dark_button, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_picture_in_picture_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1484,6 +1563,11 @@ void WindowToolbar::lay_out_in_sidebar()
     m_window_controls_separator->hide();
 
     auto* footer_layout = static_cast<QBoxLayout*>(m_sidebar_footer->layout());
+    // Lockedemus: toolbar.
+    footer_layout->addWidget(m_reader_button, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_blocking_button, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_dark_button, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_picture_in_picture_button, 0, Qt::AlignVCenter);
     footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1776,9 +1860,52 @@ void WindowToolbar::bind(Tab* tab)
         m_reload_button->show_loading_at_once(false);
         if (tab)
             QObject::connect(tab, &Tab::loaded, this, [this, tab] { show_tab(*tab); }, Qt::SingleShotConnection);
+        update_lockedemus_buttons(); // Lockedemus: toolbar.
         return;
     }
     show_tab(*tab);
+}
+
+
+// Lockedemus: toolbar.
+void WindowToolbar::update_lockedemus_buttons()
+{
+    if (!m_blocking_button)
+        return;
+    bool has_page = m_tab && m_tab->is_loaded();
+    auto snapshot = has_page ? m_tab->view().content_blocking_snapshot() : WebView::ContentBlockingSnapshot {};
+    auto count = snapshot.blocked_resources.size();
+    bool site_off = snapshot.state == WebView::ContentBlockingState::SiteDisabled;
+
+    QString text;
+    QString tooltip;
+    if (site_off) {
+        text = QStringLiteral("Off");
+        tooltip = QStringLiteral("Blocking is off on this site (trusted). Click to turn it back on.");
+    } else if (snapshot.enabled()) {
+        text = count > 0 ? QString::number(count) : QString();
+        tooltip = count == 1 ? QStringLiteral("1 ad or tracker blocked on this page. Click to turn blocking off for this site.")
+                             : QStringLiteral("%1 ads and trackers blocked on this page. Click to turn blocking off for this site.").arg(count);
+    } else {
+        tooltip = QStringLiteral("Blocking isn't active on this page.");
+    }
+    m_blocking_button->setText(text);
+    m_blocking_button->setToolTip(tooltip);
+    m_blocking_button->setAccessibleName(tooltip);
+    m_blocking_button->setEnabled(has_page && snapshot.can_toggle());
+    auto text_width = text.isEmpty() ? 0 : m_blocking_button->fontMetrics().horizontalAdvance(text) + 8;
+    static_cast<ToolbarButton*>(m_blocking_button)->set_size({ TOOLBAR_BUTTON_SIZE.width() + text_width, TOOLBAR_BUTTON_SIZE.height() });
+
+    bool web_page = has_page && m_tab->view().url().scheme().is_one_of("http"sv, "https"sv);
+    m_reader_button->setEnabled(web_page);
+    m_picture_in_picture_button->setEnabled(web_page);
+
+    auto host = has_page ? m_tab->view().current_host_for_settings() : String {};
+    bool dark = !host.is_empty() && Application::settings().force_dark_for_host(host);
+    m_dark_button->setEnabled(web_page && !host.is_empty() && m_is_private == WebView::IsPrivate::No);
+    m_dark_button->setChecked(dark);
+    m_dark_button->setToolTip(dark ? QStringLiteral("Dark mode is on for this site. Click to show it as designed.")
+                                   : QStringLiteral("Click to show this site in dark mode."));
 }
 
 void WindowToolbar::show_tab(Tab& tab)
@@ -1800,6 +1927,10 @@ void WindowToolbar::show_tab(Tab& tab)
     QObject::connect(&tab, &Tab::performance_stats_changed, this, [this] {
         m_performance_monitor->set_stats(m_tab->performance_stats());
     });
+    // Lockedemus: toolbar.
+    QObject::connect(&tab, &Tab::lockedemus_state_changed, this, [this] { update_lockedemus_buttons(); });
+    QObject::connect(&tab, &Tab::url_changed, this, [this] { update_lockedemus_buttons(); });
+    update_lockedemus_buttons();
 }
 
 void WindowToolbar::show_location_edit(LocationEdit* location_edit)
@@ -2048,6 +2179,11 @@ void WindowToolbar::recreate_icons()
     m_reload_action->setIcon(create_chrome_icon(ChromeIcon::Reload, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     m_stop_action->setIcon(create_chrome_icon(ChromeIcon::Stop, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     m_downloads_button->setIcon(create_chrome_icon(ChromeIcon::Download, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    // Lockedemus: toolbar.
+    m_reader_button->setIcon(create_chrome_icon(ChromeIcon::Document, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    m_blocking_button->setIcon(create_chrome_icon(ChromeIcon::ContentBlocking, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    m_dark_button->setIcon(create_chrome_icon(ChromeIcon::Moon, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    m_picture_in_picture_button->setIcon(lockedemus_picture_in_picture_icon(Theme::chrome_palette(*this).color(QPalette::ButtonText)));
     if (m_feedback_button)
         m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     update_window_control_icons();

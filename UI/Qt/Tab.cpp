@@ -253,6 +253,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
             m_site_settings_popover->set_content_blocking(view().content_blocking_snapshot());
     });
     view().on_content_blocking_change = [this](auto const&) {
+        emit lockedemus_state_changed(); // Lockedemus: toolbar.
         if (m_site_settings_popover && m_site_settings_popover->isVisible() && !m_content_blocking_update_timer->isActive())
             m_content_blocking_update_timer->start();
     };
@@ -364,7 +365,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_load_finish = [this](auto const&) {
         maybe_offer_saved_login(); // Lockedemus: fill password.
-        apply_dark_mode_for_websites(); // Lockedemus: everyday.
+        emit lockedemus_state_changed(); // Lockedemus: toolbar.
         m_suppress_javascript_dialogs_until_navigation = false;
     };
 

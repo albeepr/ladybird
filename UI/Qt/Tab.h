@@ -197,6 +197,8 @@ public slots:
 
 signals:
     void url_changed();
+    // Lockedemus: toolbar. What the toolbar's quick buttons show may have changed.
+    void lockedemus_state_changed();
     void title_changed(int id, QString const&);
     void favicon_changed(int id, QIcon const&);
     void audio_state_changed(int id);

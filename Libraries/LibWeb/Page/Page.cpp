@@ -2388,9 +2388,35 @@ void Page::toggle_media_fullscreen_state()
     media_element->toggle_fullscreen();
 }
 
+// Lockedemus: toolbar. The video that the Picture in Picture button means: one already in Picture in Picture, or else
+// the playing one with the largest box, or else the largest.
+static HTML::HTMLVideoElement* main_video_for_picture_in_picture(Page& page)
+{
+    auto document = page.local_traversable()->active_document();
+    if (!document)
+        return nullptr;
+    HTML::HTMLVideoElement* best = nullptr;
+    double best_score = -1;
+    document->for_each_in_subtree_of_type<HTML::HTMLVideoElement>([&](HTML::HTMLVideoElement& video) {
+        if (video.is_picture_in_picture_element()) {
+            best = &video;
+            return TraversalDecision::Break;
+        }
+        auto score = static_cast<double>(video.client_width()) * static_cast<double>(video.client_height()) + (video.paused() ? 0.0 : 1e12);
+        if (score > best_score) {
+            best = &video;
+            best_score = score;
+        }
+        return TraversalDecision::Continue;
+    });
+    return best;
+}
+
 void Page::toggle_media_picture_in_picture_state()
 {
     auto* video_element = as_if<HTML::HTMLVideoElement>(media_context_menu_element().ptr());
+    if (!video_element)
+        video_element = main_video_for_picture_in_picture(*this); // Lockedemus: toolbar.
     if (!video_element)
         return;
 

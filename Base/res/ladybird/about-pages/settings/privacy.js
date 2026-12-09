@@ -242,9 +242,8 @@ document.addEventListener("WebUIMessage", event => {
 
 // Lockedemus: everyday.
 LOCKEDEMUS_SWITCHES.push(
-    [document.querySelector("#lockedemus-app-lock"), "security.app_lock"],
-    [document.querySelector("#lockedemus-force-dark"), "appearance.force_dark_websites"]
-);
+    [document.querySelector("#lockedemus-app-lock"), "security.app_lock"]
+); // Lockedemus: toolbar.
 for (const [toggle, name] of LOCKEDEMUS_SWITCHES.slice(2)) {
     toggle.addEventListener("change", () => {
         ladybird.sendMessage("setConfigVariable", { name, value: toggle.checked });

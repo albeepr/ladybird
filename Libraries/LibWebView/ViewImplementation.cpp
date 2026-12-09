@@ -6164,6 +6164,11 @@ void ViewImplementation::copy_context_menu_image()
 
 void ViewImplementation::do_context_menu_media_action(ContextMenuMediaAction action)
 {
+    // Lockedemus: toolbar. The Picture in Picture button sends this with no context menu open, for the page's main video.
+    if (action == ContextMenuMediaAction::TogglePictureInPicture && (!m_media_context_menu_page || !m_media_context_menu_page->is_open())) {
+        page().async_toggle_media_picture_in_picture_state();
+        return;
+    }
     if (!m_media_context_menu_page || !m_media_context_menu_page->is_open())
         return;
 
