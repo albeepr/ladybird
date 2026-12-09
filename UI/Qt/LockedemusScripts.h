@@ -3061,7 +3061,7 @@ html.lkd-hide-endcards .ytp-ce-element, html.lkd-hide-endcards .ytp-endscreen-co
 html.lkd-hide-endcards .ytp-cards-button, html.lkd-hide-endcards .iv-branding, html.lkd-hide-endcards .annotation { display: none !important; }
 html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shelf-renderer[is-shorts],
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
-#lkd-yt-glow { position: fixed; z-index: -1; pointer-events: none; display: none; border-radius: 8px; }
+#lkd-yt-glow { position: fixed; z-index: -1; pointer-events: none; display: none; border-radius: 8px; transition: box-shadow .2s linear; }
 html.lkd-cinema #lkd-yt-glow { display: block; }
 html.lkd-cinema #movie_player, html.lkd-cinema .html5-video-container, html.lkd-cinema #player-theater-container,
 html.lkd-cinema #full-bleed-container, html.lkd-cinema ytd-player, html.lkd-cinema #ytd-player #container { background: transparent !important; }
@@ -3366,7 +3366,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
                 document.body.insertBefore(el("div", { id: "lkd-yt-glow" }), document.body.firstChild);
             positionGlow();
             if (!state.glowTimer)
-                state.glowTimer = setInterval(positionGlow, 250);
+                state.glowTimer = setInterval(positionGlow, 200);
         } else if (state.glowTimer) {
             clearInterval(state.glowTimer);
             state.glowTimer = null;
@@ -3392,6 +3392,9 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             glow.style.background = "transparent";
             return;
         }
+        const matchVideo = S.cinemaGlow === "video" && !state.ambientFailed;
+        if (matchVideo)
+            sampleVideoColors(v);
         const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaGlow) ? S.cinemaGlow : "#7c5cff";
         const n = parseInt(hex.slice(1), 16);
         const rgba = a => `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
@@ -3405,7 +3408,87 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         // NB: Black inside, so the color only ever shows outside the player's edges, even where the player is see-through.
         glow.style.background = "#000";
         const strength = Math.max(0, Math.min(100, Number(S.cinemaGlowStrength ?? 85))) / 100;
-        glow.style.boxShadow = size && strength ? `0 0 ${blur}px ${spread}px ${rgba(strength.toFixed(2))}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba((strength * 0.47).toFixed(2))}` : "none";
+        if (!size || !strength) {
+            glow.style.boxShadow = "none";
+            return;
+        }
+        if (matchVideo && state.ambient) {
+            // Each side glows in the colors along that edge of the picture.
+            const a = state.ambient;
+            const c = (rgb, alpha) => `rgba(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}, ${alpha.toFixed(2)})`;
+            const o = Math.round(blur * 0.45);
+            glow.style.boxShadow = [
+                `0 ${-o}px ${blur}px ${spread}px ${c(a.top, strength)}`,
+                `${o}px 0 ${blur}px ${spread}px ${c(a.right, strength)}`,
+                `0 ${o}px ${blur}px ${spread}px ${c(a.bottom, strength)}`,
+                `${-o}px 0 ${blur}px ${spread}px ${c(a.left, strength)}`,
+                `0 0 ${blur * 2.5}px ${spread * 2}px ${c(a.all, strength * 0.45)}`,
+            ].join(", ");
+            return;
+        }
+        glow.style.boxShadow = `0 0 ${blur}px ${spread}px ${rgba(strength.toFixed(2))}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba((strength * 0.47).toFixed(2))}`;
+    }
+
+    // Reads the colors along the edges of the current frame from a tiny copy of it, and eases toward them.
+    let ambientCanvas = null;
+    function sampleVideoColors(v) {
+        if (!v || !v.videoWidth || v.readyState < 2)
+            return;
+        const W = 32, H = 18;
+        if (!ambientCanvas) {
+            ambientCanvas = document.createElement("canvas");
+            ambientCanvas.width = W;
+            ambientCanvas.height = H;
+        }
+        let data;
+        try {
+            const ctx = ambientCanvas.getContext("2d", { willReadFrequently: true });
+            ctx.drawImage(v, 0, 0, W, H);
+            data = ctx.getImageData(0, 0, W, H).data;
+        } catch (e) {
+            state.ambientFailed = true;
+            osd("This video's colors can't be read; using purple");
+            return;
+        }
+        const average = (x0, y0, x1, y1) => {
+            let r = 0, g = 0, b = 0, n = 0;
+            for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                    const i = (y * W + x) * 4;
+                    r += data[i];
+                    g += data[i + 1];
+                    b += data[i + 2];
+                    n++;
+                }
+            }
+            return boost([r / n, g / n, b / n]);
+        };
+        const next = {
+            top: average(0, 0, W, 4),
+            bottom: average(0, H - 4, W, H),
+            left: average(0, 0, 6, H),
+            right: average(W - 6, 0, W, H),
+            all: average(0, 0, W, H),
+        };
+        if (!state.ambient) {
+            state.ambient = next;
+            return;
+        }
+        const k = v.paused ? 1 : 0.4;
+        for (const side of Object.keys(next))
+            state.ambient[side] = state.ambient[side].map((value, i) => value + (next[side][i] - value) * k);
+    }
+
+    // Livelier, like a TV backlight: more saturation, and dark scenes still give a faint glow.
+    function boost([r, g, b]) {
+        const max = Math.max(r, g, b), min = Math.min(r, g, b);
+        const mid = (max + min) / 2;
+        const sat = 1.45;
+        let out = [r, g, b].map(value => mid + (value - mid) * sat);
+        const peak = Math.max(...out, 1);
+        const target = Math.max(peak, 70);
+        out = out.map(value => Math.max(0, Math.min(255, (value * target) / peak)));
+        return out;
     }
 
     function clearSelection() {
@@ -3523,6 +3606,10 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
                     el("button", { class: "lkd-b" + (S.cinemaGlow === color ? " lkd-on" : ""), title: color,
                         style: `width:24px;height:20px;padding:0;background:${color};${S.cinemaGlow === color ? "outline:2px solid #fff;" : ""}`,
                         onclick: () => setOption("cinemaGlow", color) })),
+                button("🌈 Match the video", () => {
+                    state.ambientFailed = false;
+                    setOption("cinemaGlow", "video");
+                }, S.cinemaGlow === "video"),
                 button("No glow", () => setOption("cinemaGlow", "none"), S.cinemaGlow === "none"),
             ]),
             (() => {
@@ -3677,6 +3764,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         state.autonavDone = false;
         state.theaterDone = false;
         state.a = state.b = null;
+        state.ambientFailed = false;
+        state.ambient = null;
         state.pauseUntil = Date.now() + 8000;
         const v = video();
         if (S.pauseOnOpen && v && !v.paused && v.currentTime < 5) {
