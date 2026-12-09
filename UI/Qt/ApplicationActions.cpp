@@ -384,12 +384,12 @@ void Application::create_application_actions(PageOptions const& options)
     m_force_dark_action->setCheckable(true);
     // Lockedemus: toolbar. The engine's own dark mode, which sites can still be switched out of one by one.
     m_force_dark_action->setChecked(settings().content_settings().enable_force_dark);
-    QObject::connect(m_force_dark_action, &QAction::toggled, m_application_menu_owner.ptr(), [this](bool checked) {
-        auto content_settings = settings().content_settings();
+    QObject::connect(m_force_dark_action, &QAction::toggled, m_application_menu_owner.ptr(), [](bool checked) {
+        auto content_settings = Application::settings().content_settings();
         if (content_settings.enable_force_dark == checked)
             return;
         content_settings.enable_force_dark = checked;
-        settings().set_content_settings(move(content_settings));
+        Application::settings().set_content_settings(move(content_settings));
     });
     m_screenshot_action = make_action("Take &Screenshot…"sv, [this]() {
         if (auto* tab = active_tab(); tab && tab->is_loaded())
