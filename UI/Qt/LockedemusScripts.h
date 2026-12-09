@@ -2976,6 +2976,7 @@ static constexpr StringView YOUTUBE_TOOLS_SCRIPT = R"LKDR(/*
         cinemaGlowSize: 60,
         cinemaGlowStrength: 85,
         fillPlayer: false,
+        focusHide: true,
         cinemaDim: 92,
         snapshotFormat: "png",
     };
@@ -3065,6 +3066,10 @@ html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-s
 html.lkd-cinema #lkd-yt-glow { display: block; }
 html.lkd-cinema #movie_player, html.lkd-cinema .html5-video-container, html.lkd-cinema #player-theater-container,
 html.lkd-cinema #full-bleed-container, html.lkd-cinema ytd-player, html.lkd-cinema #ytd-player #container { background: transparent !important; }
+html.lkd-focus #masthead-container { transform: translateY(-100%); transition: transform .25s ease, opacity .25s ease; }
+html.lkd-focus.lkd-top-peek #masthead-container { transform: none; opacity: 1 !important; }
+html.lkd-focus ytd-page-manager, html.lkd-focus #page-manager { margin-top: 0 !important; }
+html.lkd-focus ytd-watch-flexy #below, html.lkd-focus ytd-watch-flexy #secondary { display: none !important; }
 html.lkd-fill #movie_player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
 html.lkd-fill #movie_player video.html5-main-video { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; object-fit: cover !important; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
@@ -3331,6 +3336,16 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         h.classList.toggle("lkd-hide-endcards", !!S.hideEndCards);
         h.classList.toggle("lkd-hide-shorts", !!S.hideShorts);
         h.classList.toggle("lkd-fill", !!S.fillPlayer && isWatch());
+        const flexy = $("ytd-watch-flexy");
+        const wide = !!flexy && (flexy.hasAttribute("theater") || flexy.hasAttribute("full-bleed-player"));
+        const focus = !!S.focusHide && isWatch() && (!!S.cinema || wide);
+        if (h.classList.contains("lkd-focus") !== focus) {
+            h.classList.toggle("lkd-focus", focus);
+            if (!focus)
+                h.classList.remove("lkd-top-peek");
+            // NB: Let the player re-measure itself for the space it gained or lost.
+            setTimeout(() => window.dispatchEvent(new Event("resize")), 300);
+        }
         if (S.night) {
             if (!h.hasAttribute("dark")) {
                 h.setAttribute("dark", "true");
@@ -3600,6 +3615,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
 
             el("h3", { text: "Cinema mode" }),
             checkbox("cinema", "Dark page with a glow around the video"),
+            checkbox("focusHide", "Hide the top bar and everything under the video in cinema mode and wide view (move the mouse to the top to search)"),
             el("div", { class: "lkd-note", text: "Glow color" }),
             el("div", {}, [
                 ...["#7c5cff", "#39ff6a", "#00e5ff", "#2f7bff", "#ff3b3b", "#ff9f1a", "#ffe23b", "#ff4fd8", "#ffffff"].map(color =>
@@ -3827,6 +3843,16 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
     document.addEventListener("yt-navigate-finish", () => setTimeout(tick, 250));
     window.addEventListener("scroll", () => S.cinema && positionGlow(), { passive: true });
     window.addEventListener("resize", () => S.cinema && positionGlow());
+    // With the top bar hidden, bring it back while the mouse is at the very top of the window.
+    document.addEventListener("mousemove", e => {
+        const h = document.documentElement;
+        if (!h.classList.contains("lkd-focus"))
+            return;
+        if (e.clientY <= 8)
+            h.classList.add("lkd-top-peek");
+        else if (e.clientY > 90 && !(e.target.closest && e.target.closest("#masthead-container, ytd-searchbox, tp-yt-iron-dropdown, ytd-popup-container")))
+            h.classList.remove("lkd-top-peek");
+    }, { passive: true });
     setInterval(tick, 1000);
     tick();
 
