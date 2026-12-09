@@ -416,7 +416,8 @@ public:
         auto handled = QApplication::event(event);
 
 #if defined(AK_OS_MACOS)
-        if (event_type == QEvent::ApplicationActivate && !has_visible_browser_window())
+        // Lockedemus: everyday. Windows are only hidden while locked, so don't open another one behind the lock.
+        if (event_type == QEvent::ApplicationActivate && !has_visible_browser_window() && !AppLock::the().is_locked())
             application.open_new_window(WebView::IsPrivate::No);
 #endif
 
