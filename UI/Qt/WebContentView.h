@@ -203,13 +203,14 @@ public:
     bool follows_mouse_while_inactive() const { return m_follows_mouse_while_inactive; }
     void set_follows_mouse_while_inactive(bool follows) { m_follows_mouse_while_inactive = follows; }
 
+    // Lockedemus: everyday. Starts the screenshot overlay, which can also take the whole page.
+    void take_screenshot_from_menu() { start_screenshot(); }
+
 signals:
     void crash_overlay_changed();
     void image_overlay_unavailable();
     void urls_dropped(QList<QUrl> const&);
 
-    // Lockedemus: everyday. Starts the screenshot overlay, which can also take the whole page.
-    void take_screenshot_from_menu() { start_screenshot(); }
 
 private:
     // ^RemoteView
