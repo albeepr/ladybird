@@ -3060,10 +3060,11 @@ html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shel
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
 html.lkd-cinema, html.lkd-cinema body, html.lkd-cinema ytd-app, html.lkd-cinema #content, html.lkd-cinema ytd-page-manager,
 html.lkd-cinema ytd-watch-flexy, html.lkd-cinema #columns, html.lkd-cinema #primary, html.lkd-cinema #primary-inner,
-html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-full-bleed-container { background: var(--lkd-cinema-bg, #05030f) !important; }
+html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-full-bleed-container { background-color: #05030f !important; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
 html.lkd-cinema tp-yt-app-drawer, html.lkd-cinema ytd-mini-guide-renderer, html.lkd-cinema #chat-container {
-  opacity: var(--lkd-cinema-rest, .1) !important; transition: opacity .35s; }
+  opacity: .1 !important; transition: opacity .35s; }
+.lkd-yt-btn, #lkd-yt-panel button, #lkd-yt-osd { user-select: none; -webkit-user-select: none; }
 html.lkd-cinema #masthead-container:hover, html.lkd-cinema ytd-masthead:hover, html.lkd-cinema #secondary:hover, html.lkd-cinema #below:hover,
 html.lkd-cinema tp-yt-app-drawer:hover, html.lkd-cinema ytd-mini-guide-renderer:hover, html.lkd-cinema #chat-container:hover { opacity: .85 !important; }
 html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: none !important; }
@@ -3341,13 +3342,35 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             // NB: The page itself is darkened and everything but the player faded, so nothing ever sits over the video.
             const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaColor) ? S.cinemaColor : "#000000";
             const dim = Math.max(0, Math.min(100, Number(S.cinemaOpacity) || 90));
-            h.style.setProperty("--lkd-cinema-bg", hex);
-            h.style.setProperty("--lkd-cinema-rest", String(Math.max(0.03, 1 - dim / 100)));
+            const rest = Math.max(0.03, 1 - dim / 100).toFixed(2);
+            const key = hex + "/" + rest;
+            let style = document.getElementById("lkd-yt-cinema-style");
+            if (!style || style.dataset.key !== key) {
+                if (!style) {
+                    style = el("style", { id: "lkd-yt-cinema-style" });
+                    (document.head || document.documentElement).appendChild(style);
+                }
+                style.dataset.key = key;
+                const pageParts = ["", " body", " ytd-app", " #content", " ytd-page-manager", " ytd-watch-flexy", " #columns", " #primary", " #primary-inner", " #full-bleed-container", " #player-full-bleed-container"];
+                const fadeParts = [" #masthead-container", " ytd-masthead", " #secondary", " #below", " tp-yt-app-drawer", " ytd-mini-guide-renderer", " #chat-container"];
+                style.textContent = pageParts.map(s => "html.lkd-cinema" + s).join(", ") + " { background-color: " + hex + " !important; }\n"
+                    + fadeParts.map(s => "html.lkd-cinema" + s).join(", ") + " { opacity: " + rest + " !important; }\n"
+                    + fadeParts.map(s => "html.lkd-cinema" + s + ":hover").join(", ") + " { opacity: .85 !important; }\n";
+            }
         }
+    }
+
+    function clearSelection() {
+        try {
+            const selection = window.getSelection();
+            if (selection && selection.rangeCount)
+                selection.removeAllRanges();
+        } catch (e) {}
     }
 
     function setOption(key, value) {
         S[key] = value;
+        clearSelection();
         save();
         applyPage();
         if (key === "quality")
@@ -3362,10 +3385,15 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
 
     // ------------------------------------------------------------------ Player buttons
     function makeButton(id, label, iconPath, action) {
-        return el("button", { id, class: "ytp-button lkd-yt-btn", title: label, "aria-label": label, onclick: e => {
+        return el("button", { id, class: "ytp-button lkd-yt-btn", title: label, "aria-label": label, onmousedown: e => {
+            e.preventDefault();
+            e.stopPropagation();
+        }, onclick: e => {
             e.preventDefault();
             e.stopPropagation();
             action();
+            clearSelection();
+            setTimeout(clearSelection, 50);
         } }, [icon(iconPath)]);
     }
 
