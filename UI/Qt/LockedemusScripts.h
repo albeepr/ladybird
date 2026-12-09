@@ -2975,6 +2975,7 @@ static constexpr StringView YOUTUBE_TOOLS_SCRIPT = R"LKDR(/*
         cinemaGlow: "#7c5cff",
         cinemaGlowSize: 60,
         cinemaGlowStrength: 85,
+        fillPlayer: false,
         cinemaDim: 92,
         snapshotFormat: "png",
     };
@@ -3062,7 +3063,10 @@ html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shel
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
 #lkd-yt-glow { position: fixed; z-index: -1; pointer-events: none; display: none; border-radius: 8px; }
 html.lkd-cinema #lkd-yt-glow { display: block; }
-html.lkd-cinema #movie_player, html.lkd-cinema .html5-video-container { background: #000 !important; }
+html.lkd-cinema #movie_player, html.lkd-cinema .html5-video-container, html.lkd-cinema #player-theater-container,
+html.lkd-cinema #full-bleed-container, html.lkd-cinema ytd-player, html.lkd-cinema #ytd-player #container { background: transparent !important; }
+html.lkd-fill #movie_player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
+html.lkd-fill #movie_player video.html5-main-video { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; object-fit: cover !important; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
 html.lkd-cinema tp-yt-app-drawer, html.lkd-cinema ytd-mini-guide-renderer, html.lkd-cinema #chat-container {
   opacity: .1 !important; transition: opacity .35s; }
@@ -3326,6 +3330,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         h.classList.toggle("lkd-hide-related", !!S.hideRelated);
         h.classList.toggle("lkd-hide-endcards", !!S.hideEndCards);
         h.classList.toggle("lkd-hide-shorts", !!S.hideShorts);
+        h.classList.toggle("lkd-fill", !!S.fillPlayer && isWatch());
         if (S.night) {
             if (!h.hasAttribute("dark")) {
                 h.setAttribute("dark", "true");
@@ -3373,7 +3378,15 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         const p = player();
         if (!glow || !p)
             return;
-        const r = p.getBoundingClientRect();
+        // NB: Around the picture itself, not the whole player, so a narrow video glows at its own edges instead of
+        //     sitting between black bars.
+        const pr = p.getBoundingClientRect();
+        const v = video();
+        const vr = v && !S.fillPlayer ? v.getBoundingClientRect() : null;
+        const r = vr && vr.width > 0 && vr.height > 0 ? {
+            left: Math.max(vr.left, pr.left), top: Math.max(vr.top, pr.top),
+            width: Math.min(vr.right, pr.right) - Math.max(vr.left, pr.left), height: Math.min(vr.bottom, pr.bottom) - Math.max(vr.top, pr.top),
+        } : pr;
         if (!r.width || !r.height || S.cinemaGlow === "none") {
             glow.style.boxShadow = "none";
             glow.style.background = "transparent";
@@ -3500,6 +3513,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             checkbox("stopAutoplayNext", "Don't play the next video automatically"),
             checkbox("pauseOnOpen", "Don't start videos until I press play"),
             checkbox("autoTheater", "Open videos in the wide (theater) view"),
+            checkbox("fillPlayer", "Fill the player, no black bars (zooms in, trims the edges)"),
 
             el("h3", { text: "Cinema mode" }),
             checkbox("cinema", "Dark page with a glow around the video"),
