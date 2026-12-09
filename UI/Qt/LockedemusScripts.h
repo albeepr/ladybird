@@ -3069,7 +3069,15 @@ html.lkd-cinema #full-bleed-container, html.lkd-cinema ytd-player, html.lkd-cine
 html.lkd-focus #masthead-container { transform: translateY(-100%); transition: transform .25s ease, opacity .25s ease; }
 html.lkd-focus.lkd-top-peek #masthead-container { transform: none; opacity: 1 !important; }
 html.lkd-focus ytd-page-manager, html.lkd-focus #page-manager { margin-top: 0 !important; }
-html.lkd-focus ytd-watch-flexy #below, html.lkd-focus ytd-watch-flexy #secondary { display: none !important; }
+html.lkd-focus:not(.lkd-focus-open) ytd-watch-flexy #below, html.lkd-focus:not(.lkd-focus-open) ytd-watch-flexy #secondary { display: none !important; }
+html.lkd-focus.lkd-focus-open #below, html.lkd-focus.lkd-focus-open #secondary { opacity: 1 !important; }
+#lkd-yt-more { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 2250; display: none; opacity: 0;
+  transition: opacity .3s ease; background: rgba(18, 14, 42, .88); color: #fff; border: 1px solid #6a4dff; border-radius: 20px;
+  padding: 8px 18px; font: 600 13px -apple-system, system-ui, sans-serif; cursor: pointer; user-select: none; -webkit-user-select: none;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, .5); }
+html.lkd-focus #lkd-yt-more { display: block; }
+html.lkd-focus #lkd-yt-more.lkd-visible, html.lkd-focus.lkd-focus-open #lkd-yt-more { opacity: 1; }
+#lkd-yt-more:hover { background: #3a2f85; }
 html.lkd-fill #movie_player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
 html.lkd-fill #movie_player video.html5-main-video { left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; object-fit: cover !important; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
@@ -3341,12 +3349,24 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         const focus = !!S.focusHide && isWatch() && (!!S.cinema || wide);
         if (h.classList.contains("lkd-focus") !== focus) {
             h.classList.toggle("lkd-focus", focus);
-            if (!focus)
+            if (!focus) {
                 h.classList.remove("lkd-top-peek");
+                h.classList.remove("lkd-focus-open");
+            }
             // NB: Let the player re-measure itself for the space it gained or lost.
             setTimeout(() => window.dispatchEvent(new Event("resize")), 300);
         }
         applyFocusSpacing(focus, wide);
+        if (focus && !document.getElementById("lkd-yt-more")) {
+            const more = el("button", { id: "lkd-yt-more", onmousedown: e => e.preventDefault(), onclick: e => {
+                e.preventDefault();
+                toggleMoreVideos();
+            } });
+            document.body.appendChild(more);
+        }
+        const more = document.getElementById("lkd-yt-more");
+        if (more)
+            more.textContent = h.classList.contains("lkd-focus-open") ? "▴ Back to the video" : "▾ More videos";
         if (S.night) {
             if (!h.hasAttribute("dark")) {
                 h.setAttribute("dark", "true");
@@ -3422,6 +3442,39 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             window.dispatchEvent(new Event("resize"));
             positionGlow();
         }, 200);
+    }
+
+    // Opens what's under the video (related videos, description, comments) while the top bar stays hidden, or closes it.
+    function toggleMoreVideos(force) {
+        const h = document.documentElement;
+        const open = typeof force === "boolean" ? force : !h.classList.contains("lkd-focus-open");
+        h.classList.toggle("lkd-focus-open", open);
+        const more = document.getElementById("lkd-yt-more");
+        if (more)
+            more.textContent = open ? "▴ Back to the video" : "▾ More videos";
+        setTimeout(() => {
+            if (open) {
+                const target = $("ytd-watch-flexy[theater] #secondary") || $("ytd-watch-flexy #below") || $("ytd-watch-flexy #secondary");
+                const top = target ? target.getBoundingClientRect().top + window.scrollY - 12 : window.innerHeight;
+                window.scrollTo({ top, behavior: "smooth" });
+            } else {
+                window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+            positionGlow();
+        }, 120);
+    }
+
+    let moreTimer = null;
+    function showMoreButton() {
+        const more = document.getElementById("lkd-yt-more");
+        if (!more)
+            return;
+        more.classList.add("lkd-visible");
+        clearTimeout(moreTimer);
+        moreTimer = setTimeout(() => {
+            if (!more.matches(":hover"))
+                more.classList.remove("lkd-visible");
+        }, 2500);
     }
 
     function positionGlow() {
@@ -3819,6 +3872,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         state.ambientFailed = false;
         state.ambient = null;
         state.spacingKey = null;
+        if (document.documentElement.classList.contains("lkd-focus-open"))
+            toggleMoreVideos(false);
         state.pauseUntil = Date.now() + 8000;
         const v = video();
         if (S.pauseOnOpen && v && !v.paused && v.currentTime < 5) {
@@ -3890,6 +3945,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         const h = document.documentElement;
         if (!h.classList.contains("lkd-focus"))
             return;
+        showMoreButton();
         if (e.clientY <= 8)
             h.classList.add("lkd-top-peek");
         else if (e.clientY > 90 && !(e.target.closest && e.target.closest("#masthead-container, ytd-searchbox, tp-yt-iron-dropdown, ytd-popup-container")))
