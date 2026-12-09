@@ -131,6 +131,7 @@ public:
     void find_next();
     // Lockedemus: fill password.
     void fill_saved_login();
+    void suggest_strong_password(); // Lockedemus: round4.
     // Lockedemus: everyday.
     void toggle_reader_mode();
     void apply_dark_mode_for_websites();
@@ -309,8 +310,11 @@ private:
     bool m_window_is_closing { false };
     // Lockedemus: fill password.
     void maybe_offer_saved_login();
+    // Lockedemus: round4.
+    void maybe_offer_strong_password();
     void fill_login(String const& origin, String const& username, String const& password);
     Optional<String> m_offered_login_origin;
+    Optional<String> m_offered_strong_password_origin; // Lockedemus: round4.
     bool m_is_pinned { false };
 
     Optional<SessionTabId> m_session_tab_id;

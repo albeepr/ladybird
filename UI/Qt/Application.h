@@ -464,6 +464,7 @@ private:
     // Lockedemus: fill password.
     QAction* m_fill_password_action { nullptr };
     QAction* m_show_passwords_action { nullptr };
+    QAction* m_suggest_password_action { nullptr }; // Lockedemus: round4.
     // Lockedemus: everyday.
     QAction* m_reader_mode_action { nullptr };
     QAction* m_youtube_tools_action { nullptr }; // Lockedemus: youtube.

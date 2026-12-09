@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/Random.h>
 #include <AK/kmalloc.h>
 #include <LibCore/EventLoop.h>
 #include <LibCore/Promise.h>
@@ -49,6 +50,7 @@
 #include <QApplication>
 #include <QCalendarWidget>
 #include <QClipboard>
+#include <QGuiApplication>
 #include <QColorDialog>
 #include <QCursor>
 #include <QDialog>
@@ -365,6 +367,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_load_finish = [this](auto const&) {
         maybe_offer_saved_login(); // Lockedemus: fill password.
+        maybe_offer_strong_password(); // Lockedemus: round4.
         apply_youtube_tools(); // Lockedemus: youtube.
         emit lockedemus_state_changed(); // Lockedemus: toolbar.
         m_suppress_javascript_dialogs_until_navigation = false;
@@ -2069,6 +2072,114 @@ void Tab::toggle_youtube_tools_panel()
     if (!is_on_youtube())
         return;
     view().run_javascript(MUST(String::formatted("{}\nwindow.__lockedemusYouTube && window.__lockedemusYouTube.togglePanel();", YOUTUBE_TOOLS_SCRIPT)));
+}
+
+
+// Lockedemus: round4. A strong password for a sign-up form: 20 characters, with at least one of each kind, and none
+// that are easy to mistake for another (such as O and 0, or l and 1).
+static String generate_strong_password()
+{
+    static constexpr StringView lower = "abcdefghijkmnopqrstuvwxyz"sv;
+    static constexpr StringView upper = "ABCDEFGHJKLMNPQRSTUVWXYZ"sv;
+    static constexpr StringView digits = "23456789"sv;
+    static constexpr StringView symbols = "!@#$%^&*-_=+?"sv;
+    static constexpr StringView all = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%^&*-_=+?"sv;
+    auto pick = [](StringView set) { return set[get_random_uniform(static_cast<u32>(set.length()))]; };
+
+    Vector<char> characters;
+    characters.append(pick(lower));
+    characters.append(pick(upper));
+    characters.append(pick(digits));
+    characters.append(pick(symbols));
+    while (characters.size() < 20)
+        characters.append(pick(all));
+    for (size_t i = characters.size() - 1; i > 0; --i)
+        swap(characters[i], characters[get_random_uniform(static_cast<u32>(i + 1))]);
+    return MUST(String::from_utf8(StringView { characters.data(), characters.size() }));
+}
+
+// NB: The password only has letters, digits and the symbols above, so it can sit in a JavaScript string as it is.
+static constexpr StringView FILL_STRONG_PASSWORD_SCRIPT_START = R"LKDR((() => {
+    const password = ")LKDR"sv;
+static constexpr StringView FILL_STRONG_PASSWORD_SCRIPT_END = R"LKDR(";
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    const usable = field => !field.disabled && !field.readOnly && field.getClientRects().length > 0;
+    let fields = Array.from(document.querySelectorAll('input[type="password"]')).filter(usable);
+    const active = document.activeElement;
+    if (active && active.form) {
+        const sameForm = fields.filter(field => field.form === active.form);
+        if (sameForm.length)
+            fields = sameForm;
+    }
+    // A form that asks for the current password as well as a new one only gets the new one.
+    const fresh = fields.filter(field => !/current-password/i.test(field.getAttribute("autocomplete") || ""));
+    if (fresh.length)
+        fields = fresh;
+    for (const field of fields) {
+        setValue.call(field, password);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+})();)LKDR"sv;
+
+void Tab::suggest_strong_password()
+{
+    if (!view().url().scheme().is_one_of("http"sv, "https"sv))
+        return;
+    auto password = generate_strong_password();
+
+    StringBuilder script;
+    script.append(FILL_STRONG_PASSWORD_SCRIPT_START);
+    script.append(password);
+    script.append(FILL_STRONG_PASSWORD_SCRIPT_END);
+    view().run_javascript(MUST(script.to_string()));
+
+    // Also on the clipboard for a minute and a half, for a form that wants it typed twice in another place.
+    auto text = qstring_from_ak_string(password);
+    QGuiApplication::clipboard()->setText(text);
+    QTimer::singleShot(90 * 1000, [text] {
+        auto* clipboard = QGuiApplication::clipboard();
+        if (clipboard->text() == text)
+            clipboard->clear();
+    });
+
+    if (!m_window)
+        return;
+    Vector<PageCard::Button> buttons;
+    buttons.append({ "OK", PageCard::ButtonRole::Primary, {} });
+    m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Strong password filled in"),
+        QStringLiteral("It's also copied for 90 seconds. When you finish signing up, Lockedemus will offer to save it in your passwords."), AK::move(buttons));
+}
+
+void Tab::maybe_offer_strong_password()
+{
+    if (!m_window)
+        return;
+    auto url = view().url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return;
+    auto origin = url.origin().serialize();
+    if (m_offered_strong_password_origin == origin)
+        return;
+
+    // NB: Only on what looks like a sign-up page, so the card doesn't come with every page of a site.
+    auto lowered = ByteString::formatted("{} {}", url.serialize(URL::ExcludeFragment::Yes), view().title().to_utf8()).to_lowercase();
+    bool looks_like_sign_up = false;
+    for (auto word : { "signup"sv, "sign-up"sv, "sign_up"sv, "sign up"sv, "register"sv, "registration"sv, "create-account"sv, "create_account"sv, "createaccount"sv, "create account"sv, "new-account"sv, "enroll"sv })
+        looks_like_sign_up |= lowered.contains(word);
+    if (!looks_like_sign_up)
+        return;
+
+    m_offered_strong_password_origin = origin;
+    QPointer<Tab> self = this;
+    Vector<PageCard::Button> buttons;
+    buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
+    buttons.append({ "Suggest strong password", PageCard::ButtonRole::Primary, [self] {
+                        if (self)
+                            self->suggest_strong_password();
+                    } });
+    m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Create a strong password?"),
+        QStringLiteral("Lockedemus can fill in a strong password for this sign-up form, then offer to save it. Any time: Edit › Suggest Strong Password (⌥⌘G)."), AK::move(buttons));
 }
 
 }

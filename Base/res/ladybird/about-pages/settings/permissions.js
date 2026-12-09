@@ -239,3 +239,114 @@ document.addEventListener("WebUIMessage", event => {
         }
     }
 });
+
+// Lockedemus: round4. Every site with a setting of its own, in one place.
+const allSites = document.querySelector("#all-sites");
+const ALL_SITES = { siteSettings: null, contentBlockers: null, content: null };
+const POLICY_NAMES = {
+    allow: "Allowed",
+    block: "Blocked",
+    "allow-once": "Allowed this time",
+    ask: "Ask",
+    "allow-audio-and-video": "Allowed",
+    "block-audio": "Sound blocked",
+    "block-audio-and-video": "Blocked",
+};
+
+function siteName(value) {
+    const url = URL.parse(value) ?? URL.parse(`https://${value}`);
+    return url && url.hostname ? url.hostname.replace(/^www\./, "") : value;
+}
+
+function renderAllSites() {
+    if (!allSites) {
+        return;
+    }
+
+    const sites = new Map();
+    const siteEntry = name => {
+        if (!sites.has(name)) {
+            sites.set(name, { notes: [], resets: [] });
+        }
+        return sites.get(name);
+    };
+
+    const siteSettings = ALL_SITES.siteSettings ?? {};
+    for (const [setting, { title }] of Object.entries(SITE_SETTINGS)) {
+        for (const site of siteSettings[setting]?.siteFilters ?? []) {
+            const entry = siteEntry(siteName(site.filter));
+            entry.notes.push(`${title}: ${POLICY_NAMES[site.policy] ?? site.policy}`);
+            entry.resets.push(() => ladybird.sendMessage("removeSiteSettingFilter", { setting, filter: site.filter }));
+        }
+    }
+
+    for (const site of ALL_SITES.contentBlockers?.disabledSites ?? []) {
+        const entry = siteEntry(siteName(site));
+        entry.notes.push("Ads and trackers: allowed (trusted site)");
+        entry.resets.push(() => ladybird.sendMessage("setContentBlockerEnabledForSite", { site, enabled: true }));
+    }
+
+    const content = ALL_SITES.content ?? {};
+    for (const [host, enabled] of Object.entries(content.forceDarkPerHost ?? {})) {
+        const entry = siteEntry(siteName(host));
+        entry.notes.push(`Dark mode: ${enabled ? "On" : "Off"}`);
+        entry.resets.push(() => ladybird.sendMessage("resetHostSetting", { setting: "force-dark", host }));
+    }
+    for (const [host, factor] of Object.entries(content.zoomPerHost ?? {})) {
+        const entry = siteEntry(siteName(host));
+        entry.notes.push(`Zoom: ${Math.round(factor * 100)}%`);
+        entry.resets.push(() => ladybird.sendMessage("resetHostSetting", { setting: "zoom", host }));
+    }
+
+    allSites.replaceChildren();
+    if (sites.size === 0) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "dialog-list-item-placeholder";
+        placeholder.textContent = "No site has settings of its own yet.";
+        allSites.appendChild(placeholder);
+        return;
+    }
+
+    for (const [name, { notes, resets }] of [...sites.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        const row = document.createElement("div");
+
+        const tile = document.createElement("span");
+        tile.className = "letter-tile";
+        tile.setAttribute("aria-hidden", "true");
+        tile.textContent = name.charAt(0).toUpperCase();
+
+        const label = document.createElement("span");
+        label.className = "item-name";
+        label.textContent = name;
+        const description = document.createElement("span");
+        description.className = "description";
+        description.style.display = "block";
+        description.textContent = notes.join(" · ");
+        label.appendChild(description);
+
+        const reset = document.createElement("button");
+        reset.className = "link-button";
+        reset.textContent = "Reset";
+        reset.setAttribute("aria-label", `Reset every setting of ${name}`);
+        reset.addEventListener("click", () => {
+            resets.forEach(resetOne => resetOne());
+            ladybird.sendMessage("refreshSettings");
+        });
+
+        row.append(tile, label, reset);
+        allSites.appendChild(row);
+    }
+}
+
+document.addEventListener("WebUIMessage", event => {
+    if (event.detail.name !== "loadSettings") {
+        return;
+    }
+    const data = event.detail.data ?? {};
+    for (const key of Object.keys(ALL_SITES)) {
+        if (Object.hasOwn(data, key)) {
+            ALL_SITES[key] = data[key];
+        }
+    }
+    renderAllSites();
+});

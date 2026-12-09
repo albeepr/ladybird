@@ -107,6 +107,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         edit_menu->addAction(m_find_previous_action);
         edit_menu->addSeparator();
         edit_menu->addAction(m_fill_password_action);
+        edit_menu->addAction(m_suggest_password_action); // Lockedemus: round4.
         edit_menu->addAction(m_show_passwords_action);
         edit_menu->addSeparator();
     }
@@ -412,6 +413,12 @@ void Application::create_application_actions(PageOptions const& options)
             tab->fill_saved_login();
     });
     m_fill_password_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
+    // Lockedemus: round4.
+    m_suggest_password_action = make_action("Suggest &Strong Password"sv, [this]() {
+        if (auto* tab = active_tab())
+            tab->suggest_strong_password();
+    });
+    m_suggest_password_action->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     m_show_passwords_action = make_action("Pass&words"sv, [this]() {
         activate_or_open_tab_with_url(URL::Parser::basic_parse("about:passwords"sv).release_value());
     });

@@ -89,6 +89,8 @@ static constexpr auto AUTOPLAY_KEY = "autoplay"sv;
 static constexpr auto GLOBAL_PRIVACY_CONTROL_KEY = "globalPrivacyControl"sv;
 // Lockedemus: privacy. Present once a profile has had the privacy defaults of Lockedemus.
 static void apply_lockedemus_privacy_defaults(SettingsData&);
+// Lockedemus: round4. Version 3 added DuckDuckGo as the search engine.
+static void apply_lockedemus_search_default(SettingsData&);
 // Lockedemus: interface. Present once a profile has had the interface defaults of Lockedemus.
 static constexpr auto LOCKEDEMUS_INTERFACE_DEFAULTS_KEY = "lockedemusInterfaceDefaults"sv;
 static constexpr auto LOCKEDEMUS_PRIVACY_DEFAULTS_KEY = "lockedemusPrivacyDefaults"sv;
@@ -687,8 +689,11 @@ void Settings::load_from_json(JsonValue const& json_value)
 
     // Lockedemus: privacy. A profile from before Lockedemus gets its privacy settings once.
     // Version 2 added the uBlock Origin and AdGuard lists.
-    if (json.get_integer<i64>(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY).value_or(0) < 2)
+    auto lockedemus_privacy_version = json.get_integer<i64>(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY).value_or(0);
+    if (lockedemus_privacy_version < 2)
         apply_lockedemus_privacy_defaults(*this);
+    if (lockedemus_privacy_version < 3)
+        apply_lockedemus_search_default(*this);
     // Lockedemus: interface.
     if (!json.has(LOCKEDEMUS_INTERFACE_DEFAULTS_KEY))
         m_appearance.show_bookmarks_bar = ShowBookmarksBar::Always;
@@ -1035,7 +1040,7 @@ JsonValue Settings::serialize_json() const
     }
 
     settings.set(GLOBAL_PRIVACY_CONTROL_KEY, m_global_privacy_control == GlobalPrivacyControl::Yes);
-    settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 2);
+    settings.set(LOCKEDEMUS_PRIVACY_DEFAULTS_KEY, 3);
     settings.set(LOCKEDEMUS_INTERFACE_DEFAULTS_KEY, 1);
     settings.set(CRASH_REPORT_SENDING_KEY, crash_report_sending_to_string(m_crash_report_sending));
 
@@ -1732,6 +1737,19 @@ static void apply_lockedemus_privacy_defaults(SettingsData& data)
     }
     data.m_global_privacy_control = GlobalPrivacyControl::Yes;
     data.m_crash_report_sending = CrashReportSending::NeverSend;
+}
+
+static void apply_lockedemus_search_default(SettingsData& data)
+{
+    // NB: Only when no search engine was chosen, so a choice of the user's own is kept.
+    if (data.m_search_engine_settings.engine.has_value())
+        return;
+    for (auto const& engine : builtin_search_engines()) {
+        if (engine.name == "DuckDuckGo"sv) {
+            data.m_search_engine_settings.engine = engine;
+            break;
+        }
+    }
 }
 
 static bool is_local_network_host(StringView host)
