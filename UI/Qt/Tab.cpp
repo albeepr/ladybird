@@ -75,6 +75,8 @@
 #include <QTimeEdit>
 #include <QTimer>
 #include <QToolButton>
+#include <QSplitter>
+#include <QLineEdit>
 #include <QVBoxLayout>
 
 namespace Ladybird {
@@ -1115,6 +1117,11 @@ void Tab::create_tab_context_menu()
 // The window's toolbar can hold the address field while the tab goes away with the window.
 Tab::~Tab()
 {
+    // Lockedemus: split. Each page goes back to its own tab before either one closes.
+    if (m_split_partner)
+        end_split();
+    if (m_split_host)
+        m_split_host->end_split();
     if (m_deferred_tab.has_value() && m_deferred_tab->discarded_tab_state_id.has_value())
         WebContentView::forget_state_of_discarded_tab(*m_deferred_tab->discarded_tab_state_id);
     if (m_deferred_tab.has_value()) {
@@ -2180,6 +2187,254 @@ void Tab::maybe_offer_strong_password()
                     } });
     m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Create a strong password?"),
         QStringLiteral("Lockedemus can fill in a strong password for this sign-up form, then offer to save it. Any time: Edit › Suggest Strong Password (⌥⌘G)."), AK::move(buttons));
+}
+
+
+// Lockedemus: split.
+static QToolButton* split_pane_button(QWidget* parent, QString const& text, QString const& tool_tip)
+{
+    auto* button = new QToolButton(parent);
+    button->setText(text);
+    button->setToolTip(tool_tip);
+    button->setAccessibleName(tool_tip);
+    button->setAutoRaise(true);
+    button->setFocusPolicy(Qt::NoFocus);
+    button->setMinimumWidth(26);
+    return button;
+}
+
+void Tab::toggle_split_screen()
+{
+    if (m_split_partner) {
+        end_split();
+        return;
+    }
+    if (m_split_host) {
+        m_split_host->end_split();
+        return;
+    }
+    if (!m_window)
+        return;
+
+    // The tab to the right of this one, or else the one to its left, or else a new tab.
+    auto& tabs = m_window->tab_widget();
+    auto index = tabs.index_of(this);
+    Tab* partner = nullptr;
+    if (index >= 0 && index + 1 < tabs.count())
+        partner = tabs.tab(index + 1);
+    else if (index > 0)
+        partner = tabs.tab(index - 1);
+    if (!partner)
+        partner = &m_window->create_new_tab(Web::HTML::ActivateTab::No, BrowserWindow::TabLocation::after_tab(*this));
+    start_split_with(*partner);
+}
+
+void Tab::start_split_with(Tab& partner)
+{
+    if (&partner == this || !m_window)
+        return;
+    if (m_split_partner)
+        end_split();
+    if (m_split_host)
+        m_split_host->end_split();
+    if (partner.m_split_host)
+        partner.m_split_host->end_split();
+    if (partner.m_split_partner)
+        partner.end_split();
+
+    ensure_loaded();
+    partner.ensure_loaded();
+    if (!is_loaded() || !partner.is_loaded())
+        return;
+
+    auto* own_layout = qobject_cast<QBoxLayout*>(layout());
+    auto* partner_layout = qobject_cast<QBoxLayout*>(partner.layout());
+    if (!own_layout || !partner_layout)
+        return;
+    auto own_index = own_layout->indexOf(m_view);
+    auto partner_index = partner_layout->indexOf(partner.m_view);
+    if (own_index < 0 || partner_index < 0)
+        return;
+
+    m_split_partner = &partner;
+    partner.m_split_host = this;
+    m_split_view_index = own_index;
+    m_split_view_stretch = own_layout->stretch(own_index);
+    partner.m_split_view_index = partner_index;
+    partner.m_split_view_stretch = partner_layout->stretch(partner_index);
+
+    m_split_splitter = new QSplitter(Qt::Horizontal, this);
+    m_split_splitter->setChildrenCollapsible(false);
+    m_split_splitter->setHandleWidth(6);
+    own_layout->removeWidget(m_view);
+    own_layout->insertWidget(own_index, m_split_splitter, m_split_view_stretch);
+    m_split_splitter->addWidget(m_view);
+
+    // The other page, with a small bar of its own, since the toolbar above belongs to this tab.
+    auto* pane = new QWidget(m_split_splitter);
+    auto* pane_layout = new QVBoxLayout(pane);
+    pane_layout->setContentsMargins(0, 0, 0, 0);
+    pane_layout->setSpacing(0);
+
+    auto* bar = new QWidget(pane);
+    bar->setObjectName(QStringLiteral("LockedemusSplitBar"));
+    bar->setAutoFillBackground(true);
+    auto* bar_layout = new QHBoxLayout(bar);
+    bar_layout->setContentsMargins(6, 3, 6, 3);
+    bar_layout->setSpacing(2);
+
+    QPointer<Tab> self = this;
+    auto* back = split_pane_button(bar, QStringLiteral("‹"), QStringLiteral("Back"));
+    QObject::connect(back, &QToolButton::clicked, bar, [self] {
+        if (self && self->m_split_partner && self->m_split_partner->is_loaded())
+            self->m_split_partner->view().traverse_the_history_by_delta(-1);
+    });
+    auto* forward = split_pane_button(bar, QStringLiteral("›"), QStringLiteral("Forward"));
+    QObject::connect(forward, &QToolButton::clicked, bar, [self] {
+        if (self && self->m_split_partner && self->m_split_partner->is_loaded())
+            self->m_split_partner->view().traverse_the_history_by_delta(1);
+    });
+    auto* reload = split_pane_button(bar, QStringLiteral("↻"), QStringLiteral("Reload"));
+    QObject::connect(reload, &QToolButton::clicked, bar, [self] {
+        if (self && self->m_split_partner && self->m_split_partner->is_loaded())
+            self->m_split_partner->view().reload();
+    });
+
+    m_split_address = new QLineEdit(bar);
+    m_split_address->setPlaceholderText(QStringLiteral("Search or enter address"));
+    m_split_address->setClearButtonEnabled(true);
+    QObject::connect(m_split_address, &QLineEdit::returnPressed, bar, [self] {
+        if (!self || !self->m_split_partner || !self->m_split_partner->is_loaded() || !self->m_split_address)
+            return;
+        auto input = ak_string_from_qstring(self->m_split_address->text());
+        if (input.is_empty())
+            return;
+        self->m_split_partner->view().load_from_user_input(input.bytes_as_string_view());
+        self->m_split_partner->view().setFocus();
+    });
+
+    auto* choose = split_pane_button(bar, QStringLiteral("☰"), QStringLiteral("Show another tab here"));
+    QObject::connect(choose, &QToolButton::clicked, bar, [self, choose] {
+        if (!self || !self->m_window)
+            return;
+        QMenu menu;
+        auto& tabs = self->m_window->tab_widget();
+        for (int i = 0; i < tabs.count(); ++i) {
+            auto* tab = tabs.tab(i);
+            if (!tab || tab == self.data() || tab == self->m_split_partner.data())
+                continue;
+            auto title = tab->title().isEmpty() ? QStringLiteral("New Tab") : tab->title();
+            QPointer<Tab> candidate = tab;
+            menu.addAction(title.left(60), [self, candidate] {
+                if (self && candidate)
+                    self->start_split_with(*candidate);
+            });
+        }
+        if (menu.isEmpty())
+            menu.addAction(QStringLiteral("No other tabs"))->setEnabled(false);
+        menu.exec(choose->mapToGlobal(QPoint(0, choose->height())));
+    });
+
+    auto* swap = split_pane_button(bar, QStringLiteral("⇄"), QStringLiteral("Swap sides"));
+    QObject::connect(swap, &QToolButton::clicked, bar, [self] {
+        if (!self || !self->m_window || !self->m_split_partner)
+            return;
+        QPointer<Tab> partner = self->m_split_partner;
+        auto* window = self->m_window;
+        self->end_split();
+        if (!partner)
+            return;
+        window->tab_widget().set_current_index(window->tab_widget().index_of(partner.data()));
+        if (self)
+            partner->start_split_with(*self);
+    });
+
+    auto* close = split_pane_button(bar, QStringLiteral("✕"), QStringLiteral("Close split screen"));
+    QObject::connect(close, &QToolButton::clicked, bar, [self] {
+        if (self)
+            self->end_split();
+    });
+
+    bar_layout->addWidget(back);
+    bar_layout->addWidget(forward);
+    bar_layout->addWidget(reload);
+    bar_layout->addWidget(m_split_address, 1);
+    bar_layout->addWidget(choose);
+    bar_layout->addWidget(swap);
+    bar_layout->addWidget(close);
+
+    partner_layout->removeWidget(partner.m_view);
+    pane_layout->addWidget(bar);
+    pane_layout->addWidget(partner.m_view, 1);
+    m_split_splitter->addWidget(pane);
+    m_split_splitter->setStretchFactor(0, 1);
+    m_split_splitter->setStretchFactor(1, 1);
+    m_split_splitter->setSizes({ 10000, 10000 });
+
+    m_view->show();
+    partner.m_view->show();
+
+    if (!m_split_timer) {
+        m_split_timer = new QTimer(this);
+        m_split_timer->setInterval(400);
+        QObject::connect(m_split_timer, &QTimer::timeout, this, [this] { refresh_split_pane(); });
+    }
+    m_split_timer->start();
+    refresh_split_pane();
+    emit lockedemus_state_changed();
+}
+
+void Tab::refresh_split_pane()
+{
+    if (!m_split_partner || !m_split_address || !m_split_partner->is_loaded())
+        return;
+    if (m_split_address->hasFocus())
+        return;
+    auto url = m_split_partner->view().url();
+    auto text = url.scheme() == "about"sv && url.serialize() == "about:newtab"sv ? QString {} : qstring_from_ak_string(url.serialize());
+    if (m_split_address->text() != text)
+        m_split_address->setText(text);
+    m_split_address->setToolTip(m_split_partner->title());
+}
+
+void Tab::end_split()
+{
+    QPointer<Tab> partner = m_split_partner;
+    m_split_partner = nullptr;
+    if (m_split_timer)
+        m_split_timer->stop();
+    if (!m_split_splitter) {
+        if (partner)
+            partner->m_split_host = nullptr;
+        return;
+    }
+
+    // This tab's page goes back where it was.
+    if (auto* own_layout = qobject_cast<QBoxLayout*>(layout())) {
+        auto index = own_layout->indexOf(m_split_splitter);
+        own_layout->removeWidget(m_split_splitter);
+        own_layout->insertWidget(index >= 0 ? index : m_split_view_index, m_view, m_split_view_stretch);
+    }
+
+    // The other page goes back to its own tab, which isn't shown, so the page is hidden along with it.
+    if (partner) {
+        partner->m_split_host = nullptr;
+        if (partner->m_view) {
+            if (auto* partner_layout = qobject_cast<QBoxLayout*>(partner->layout())) {
+                auto index = clamp(partner->m_split_view_index, 0, partner_layout->count());
+                partner_layout->insertWidget(index, partner->m_view, partner->m_split_view_stretch);
+            }
+        }
+    }
+
+    m_split_splitter->hide();
+    m_split_splitter->deleteLater();
+    m_split_splitter = nullptr;
+    m_split_address = nullptr;
+    m_view->show();
+    if (isVisible())
+        m_view->setFocus();
+    emit lockedemus_state_changed();
 }
 
 }

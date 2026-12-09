@@ -222,6 +222,7 @@ public:
     QAction* find_in_page_action() const { return m_find_in_page_action; }
     // Lockedemus: toolbar.
     QAction* force_dark_action() const { return m_force_dark_action; }
+    QAction* split_screen_action() const { return m_split_screen_action; } // Lockedemus: split.
 
     QAction* zoom_in_action() const { return m_zoom_in_action; }
     QAction* zoom_out_action() const { return m_zoom_out_action; }
@@ -471,6 +472,7 @@ private:
     QAction* m_reader_mode_action { nullptr };
     QAction* m_youtube_tools_action { nullptr }; // Lockedemus: youtube.
     QAction* m_force_dark_action { nullptr };
+    QAction* m_split_screen_action { nullptr }; // Lockedemus: split.
     QAction* m_screenshot_action { nullptr };
     QAction* m_lock_action { nullptr };
     QAction* m_find_next_action { nullptr };

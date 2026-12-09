@@ -40,6 +40,8 @@
 class QAction;
 class QColorDialog;
 class QDialog;
+class QLineEdit; // Lockedemus: split.
+class QSplitter;
 class QFileDialog;
 class QMessageBox;
 class QTimer;
@@ -131,6 +133,13 @@ public:
     void find_next();
     // Lockedemus: fill password.
     void fill_saved_login();
+    // Lockedemus: split. Another tab's page shown beside this one's, in the same window.
+    void toggle_split_screen();
+    void start_split_with(Tab& partner);
+    void end_split();
+    bool is_in_split() const { return m_split_partner || m_split_host; }
+    Tab* split_partner() const { return m_split_partner.data(); }
+    Tab* split_host() const { return m_split_host.data(); }
     void suggest_strong_password(); // Lockedemus: round4.
     // Lockedemus: everyday.
     void toggle_reader_mode();
@@ -174,7 +183,7 @@ public:
     bool is_in_report_review() const { return m_report_review_navigation_listener.has_value(); }
     // Whether the UI lets the tab be discarded, as a tab that reviews a report would lose the report, which only its page
     // holds, and one with an unfinished edit of its address would lose the edit.
-    bool may_be_discarded() const { return is_loaded() && !m_is_pinned && !is_in_report_review() && !location_edit_with_parked_editing() && m_session_tab_id.has_value(); }
+    bool may_be_discarded() const { return is_loaded() && !m_is_pinned && !is_in_report_review() && !location_edit_with_parked_editing() && m_session_tab_id.has_value() && !is_in_split(); }
     // Another tab stands in for one that was discarded, and takes its place wherever this tab refers to it.
     void did_replace_tab(Tab const& old_tab, Tab& new_tab);
 
@@ -314,6 +323,15 @@ private:
     void maybe_offer_strong_password();
     void fill_login(String const& origin, String const& username, String const& password);
     Optional<String> m_offered_login_origin;
+    // Lockedemus: split.
+    void refresh_split_pane();
+    QPointer<Tab> m_split_partner;
+    QPointer<Tab> m_split_host;
+    QSplitter* m_split_splitter { nullptr };
+    QLineEdit* m_split_address { nullptr };
+    QTimer* m_split_timer { nullptr };
+    int m_split_view_index { -1 };
+    int m_split_view_stretch { 0 };
     Optional<String> m_offered_strong_password_origin; // Lockedemus: round4.
     bool m_is_pinned { false };
 

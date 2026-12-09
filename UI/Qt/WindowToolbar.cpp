@@ -503,6 +503,26 @@ static QIcon lockedemus_picture_in_picture_icon(QColor const& color)
     return icon;
 }
 
+// Lockedemus: split. Two panes side by side.
+static QIcon lockedemus_split_icon(QColor const& color)
+{
+    QIcon icon;
+    for (qreal device_pixel_ratio : { 1.0, 2.0, 3.0 }) {
+        QPixmap pixmap(QSize(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE) * device_pixel_ratio);
+        pixmap.setDevicePixelRatio(device_pixel_ratio);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(color, 1.5));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(QRectF(1.75, 3.25, 14.5, 11.5), 2.2, 2.2);
+        painter.drawLine(QPointF(9, 3.25), QPointF(9, 14.75));
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
+
 static QToolButton* create_lockedemus_button(QWidget* parent, QString const& name)
 {
     auto* button = new ToolbarButton(parent);
@@ -1307,6 +1327,14 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
         if (m_tab && m_tab->is_loaded())
             HubConnection::the().async_view_do_context_menu_media_action(m_tab->view().view_id(), WebView::ContextMenuMediaAction::TogglePictureInPicture);
     });
+    // Lockedemus: split.
+    m_split_button = create_lockedemus_button(m_toolbar, QStringLiteral("Split screen (\u2325\u2318S)"));
+    m_split_button->setCheckable(true);
+    QObject::connect(m_split_button, &QToolButton::clicked, this, [this] {
+        if (m_tab)
+            m_tab->toggle_split_screen();
+        update_lockedemus_buttons();
+    });
     if (auto* force_dark_action = Application::the().force_dark_action())
         QObject::connect(force_dark_action, &QAction::toggled, this, [this] { update_lockedemus_buttons(); });
 
@@ -1534,6 +1562,7 @@ void WindowToolbar::lay_out_as_row()
     toolbar_layout->addWidget(m_blocking_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_dark_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_picture_in_picture_button, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_split_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1577,6 +1606,7 @@ void WindowToolbar::lay_out_in_sidebar()
     footer_layout->addWidget(m_blocking_button, 0, Qt::AlignVCenter);
     footer_layout->addWidget(m_dark_button, 0, Qt::AlignVCenter);
     footer_layout->addWidget(m_picture_in_picture_button, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_split_button, 0, Qt::AlignVCenter);
     footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1908,6 +1938,7 @@ void WindowToolbar::update_lockedemus_buttons()
     bool web_page = has_page && m_tab->view().url().scheme().is_one_of("http"sv, "https"sv);
     m_reader_button->setEnabled(web_page);
     m_picture_in_picture_button->setEnabled(web_page);
+    m_split_button->setChecked(m_tab && m_tab->split_partner());
 
     auto host = has_page ? m_tab->view().current_host_for_settings() : String {};
     bool dark = !host.is_empty() && Application::settings().force_dark_for_host(host);
@@ -2199,6 +2230,7 @@ void WindowToolbar::recreate_icons()
     m_blocking_button->setIcon(create_chrome_icon(ChromeIcon::ContentBlocking, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     m_dark_button->setIcon(create_chrome_icon(ChromeIcon::Moon, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     m_picture_in_picture_button->setIcon(lockedemus_picture_in_picture_icon(Theme::chrome_palette(*this).color(QPalette::ButtonText)));
+    m_split_button->setIcon(lockedemus_split_icon(Theme::chrome_palette(*this).color(QPalette::ButtonText)));
     if (m_feedback_button)
         m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     update_window_control_icons();

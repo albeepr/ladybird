@@ -496,6 +496,11 @@ BrowserWindow::BrowserWindow(Vector<URL::URL> const& initial_urls, IsPopupWindow
             update_window_title(tab->title());
 
         auto focus_was_in_location_edit = focus_is_in_location_edit_of(*this);
+        // Lockedemus: split. Each page goes back to its own tab when another tab is chosen.
+        if (m_current_tab && m_current_tab != tab && m_current_tab->split_partner())
+            m_current_tab->end_split();
+        if (tab && tab->split_host())
+            tab->split_host()->end_split();
         set_current_tab(tab);
         if (tab) {
             auto& focus_widget = focus_widget_for_tab(*tab);
@@ -1408,7 +1413,7 @@ void BrowserWindow::discard_tab(Tab& tab)
     //     reviews a report would lose the report, which only its page holds, and one with an unfinished edit of its
     //     address would lose the edit.
     auto index = tab_index(&tab);
-    if (index < 0 || &tab == m_current_tab || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing()) {
+    if (index < 0 || &tab == m_current_tab || tab.is_pinned() || tab.is_in_report_review() || tab.location_edit_with_parked_editing() || tab.is_in_split() /* Lockedemus: split. */) {
         tab.view().decline_discard();
         return;
     }

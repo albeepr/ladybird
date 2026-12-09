@@ -189,6 +189,7 @@ private:
     QToolButton* m_blocking_button { nullptr };
     QToolButton* m_dark_button { nullptr };
     QToolButton* m_picture_in_picture_button { nullptr };
+    QToolButton* m_split_button { nullptr }; // Lockedemus: split.
     QPointer<DownloadsPopover> m_downloads_popover;
     size_t m_completed_download_count { 0 };
 
