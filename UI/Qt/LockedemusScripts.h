@@ -2974,6 +2974,7 @@ static constexpr StringView YOUTUBE_TOOLS_SCRIPT = R"LKDR(/*
         cinema: false,
         cinemaGlow: "#7c5cff",
         cinemaGlowSize: 60,
+        cinemaGlowStrength: 85,
         cinemaDim: 92,
         snapshotFormat: "png",
     };
@@ -3390,7 +3391,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         glow.style.height = r.height + "px";
         // NB: Black inside, so the color only ever shows outside the player's edges, even where the player is see-through.
         glow.style.background = "#000";
-        glow.style.boxShadow = size ? `0 0 ${blur}px ${spread}px ${rgba(0.85)}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba(0.4)}` : "none";
+        const strength = Math.max(0, Math.min(100, Number(S.cinemaGlowStrength ?? 85))) / 100;
+        glow.style.boxShadow = size && strength ? `0 0 ${blur}px ${spread}px ${rgba(strength.toFixed(2))}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba((strength * 0.47).toFixed(2))}` : "none";
     }
 
     function clearSelection() {
@@ -3515,6 +3517,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
                 return el("label", { class: "lkd-row" }, [el("span", { text: "Any color" }), c]);
             })(),
             slider("Glow size", 0, 100, S.cinemaGlowSize, val => setOption("cinemaGlowSize", val, true)),
+            slider("Glow transparency", 0, 100, 100 - (S.cinemaGlowStrength ?? 85), val => setOption("cinemaGlowStrength", 100 - val, true)),
             slider("Darkness", 50, 100, S.cinemaDim, val => setOption("cinemaDim", val, true)),
 
             el("h3", { text: "Repeat" }),
