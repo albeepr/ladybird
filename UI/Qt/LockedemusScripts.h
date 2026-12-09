@@ -3061,6 +3061,7 @@ html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shel
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
 #lkd-yt-glow { position: fixed; z-index: -1; pointer-events: none; display: none; border-radius: 8px; }
 html.lkd-cinema #lkd-yt-glow { display: block; }
+html.lkd-cinema #movie_player, html.lkd-cinema .html5-video-container { background: #000 !important; }
 html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
 html.lkd-cinema tp-yt-app-drawer, html.lkd-cinema ytd-mini-guide-renderer, html.lkd-cinema #chat-container {
   opacity: .1 !important; transition: opacity .35s; }
@@ -3387,7 +3388,8 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         glow.style.top = r.top + "px";
         glow.style.width = r.width + "px";
         glow.style.height = r.height + "px";
-        glow.style.background = rgba(0.9);
+        // NB: Black inside, so the color only ever shows outside the player's edges, even where the player is see-through.
+        glow.style.background = "#000";
         glow.style.boxShadow = size ? `0 0 ${blur}px ${spread}px ${rgba(0.85)}, 0 0 ${blur * 2.5}px ${spread * 2}px ${rgba(0.4)}` : "none";
     }
 
