@@ -2939,4 +2939,719 @@ static constexpr StringView FORCE_DARK_SCRIPT = R"LKDR((() => {
 })();
 )LKDR"sv;
 
+// Lockedemus: youtube.
+static constexpr StringView YOUTUBE_TOOLS_SCRIPT = R"LKDR(/*
+ * Copyright (c) 2026, Dexter Computers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * Lockedemus YouTube tools: quality, wheel volume, cinema mode, snapshots, repeat, filters and page clean-up.
+ * Everything stays in this browser: settings are kept in YouTube's own local storage on this Mac.
+ */
+(() => {
+    if (!/(^|\.)youtube\.com$/.test(location.hostname))
+        return;
+    if (window.__lockedemusYouTube) {
+        window.__lockedemusYouTube.refresh();
+        return;
+    }
+
+    const KEY = "lockedemus-youtube-tools";
+    const DEFAULTS = {
+        quality: "hd1080",
+        speed: 1,
+        wheelVolume: true,
+        volumeStep: 5,
+        stopAutoplayNext: true,
+        pauseOnOpen: false,
+        autoTheater: false,
+        expandDescription: true,
+        night: false,
+        hideComments: false,
+        hideRelated: false,
+        hideEndCards: true,
+        hideShorts: false,
+        cinema: false,
+        cinemaColor: "#05030f",
+        cinemaOpacity: 90,
+        snapshotFormat: "png",
+    };
+    const S = Object.assign({}, DEFAULTS);
+    try {
+        Object.assign(S, JSON.parse(localStorage.getItem(KEY) || "{}"));
+    } catch (e) {}
+    const save = () => {
+        try {
+            localStorage.setItem(KEY, JSON.stringify(S));
+        } catch (e) {}
+    };
+
+    const FILTERS_DEFAULT = { brightness: 100, contrast: 100, saturate: 100, grayscale: 0, sepia: 0, hue: 0, invert: 0 };
+    const state = {
+        videoId: null,
+        loop: false,
+        a: null,
+        b: null,
+        filters: Object.assign({}, FILTERS_DEFAULT),
+        mirror: false,
+        rotate: 0,
+        qualityTries: 0,
+        expanded: false,
+        autonavDone: false,
+        theaterDone: false,
+        pauseUntil: 0,
+        nightApplied: false,
+        wheelAcc: 0,
+    };
+
+    const $ = (s, r = document) => r.querySelector(s);
+    const player = () => document.getElementById("movie_player");
+    const video = () => $("#movie_player video.html5-main-video") || $("#movie_player video") || $("video.html5-main-video");
+    const isWatch = () => location.pathname === "/watch" || location.pathname.startsWith("/live/");
+
+    function el(tag, attrs = {}, kids = []) {
+        const e = document.createElement(tag);
+        for (const [k, v] of Object.entries(attrs)) {
+            if (k === "text")
+                e.textContent = v;
+            else if (k === "style")
+                e.style.cssText = v;
+            else if (k.startsWith("on") && typeof v === "function")
+                e.addEventListener(k.slice(2), v);
+            else if (v !== null && v !== undefined && v !== false)
+                e.setAttribute(k, v === true ? "" : String(v));
+        }
+        for (const kid of kids)
+            if (kid)
+                e.appendChild(typeof kid === "string" ? document.createTextNode(kid) : kid);
+        return e;
+    }
+
+    function icon(d) {
+        const NS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", "-7 -7 38 38");
+        svg.setAttribute("width", "100%");
+        svg.setAttribute("height", "100%");
+        const path = document.createElementNS(NS, "path");
+        path.setAttribute("d", d);
+        path.setAttribute("fill", "currentColor");
+        path.setAttribute("fill-rule", "evenodd");
+        svg.appendChild(path);
+        return svg;
+    }
+    const ICONS = {
+        tools: "M12 2.5a4.5 4.5 0 0 0-2.3 8.37L8.5 21h7l-1.2-10.13A4.5 4.5 0 0 0 12 2.5z",
+        camera: "M9 4 7.5 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.5L15 4H9zm3 4.5a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9zm0 2a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+        loop: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z",
+        cinema: "M9 21h6v-1.5H9V21zm3-19a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z",
+    };
+
+    // ------------------------------------------------------------------ Styles
+    function ensureStyle() {
+        if (document.getElementById("lkd-yt-style"))
+            return;
+        const css = `
+html.lkd-hide-comments ytd-comments#comments, html.lkd-hide-comments #comments { display: none !important; }
+html.lkd-hide-related #related, html.lkd-hide-related ytd-watch-next-secondary-results-renderer { display: none !important; }
+html.lkd-hide-endcards .ytp-ce-element, html.lkd-hide-endcards .ytp-endscreen-content, html.lkd-hide-endcards .ytp-cards-teaser,
+html.lkd-hide-endcards .ytp-cards-button, html.lkd-hide-endcards .iv-branding, html.lkd-hide-endcards .annotation { display: none !important; }
+html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shelf-renderer[is-shorts],
+html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
+#lkd-yt-cinema { position: fixed; inset: 0; z-index: 2100; cursor: pointer; }
+html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-container-outer, html.lkd-cinema #player-container,
+html.lkd-cinema #player, html.lkd-cinema #movie_player { position: relative; z-index: 2200 !important; }
+html.lkd-cinema ytd-masthead, html.lkd-cinema #masthead-container { z-index: 1 !important; }
+.lkd-yt-btn { position: relative; color: #fff; opacity: .92; }
+.lkd-yt-btn.lkd-on { color: #b69cff; opacity: 1; }
+.lkd-yt-btn:hover { opacity: 1; }
+#lkd-yt-osd { position: absolute; top: 12%; left: 50%; transform: translateX(-50%); background: rgba(10,8,30,.78); color: #fff;
+  font: 600 18px -apple-system, system-ui, sans-serif; padding: 9px 18px; border-radius: 12px; z-index: 90; pointer-events: none;
+  opacity: 0; transition: opacity .25s; border: 1px solid rgba(160,130,255,.5); }
+#lkd-yt-panel { position: fixed; top: 64px; right: 16px; width: 330px; max-height: calc(100vh - 84px); overflow: auto; z-index: 2300;
+  background: #121029; color: #ece9ff; border: 1px solid #5b44d6; border-radius: 14px; box-shadow: 0 12px 44px rgba(0,0,0,.6);
+  font: 13px/1.4 -apple-system, system-ui, sans-serif; padding: 12px 14px 14px; }
+#lkd-yt-panel h2 { font: 700 15px -apple-system, system-ui, sans-serif; margin: 0 0 6px; display: flex; align-items: center; justify-content: space-between; color: #fff; }
+#lkd-yt-panel h3 { font: 600 11px -apple-system, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .06em; color: #a998ff; margin: 14px 0 6px; }
+#lkd-yt-panel label.lkd-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 4px 0; cursor: pointer; }
+#lkd-yt-panel input[type=checkbox] { width: 16px; height: 16px; accent-color: #7c5cff; }
+#lkd-yt-panel select, #lkd-yt-panel input[type=color] { background: #1f1b44; color: #fff; border: 1px solid #4a3ba8; border-radius: 6px; padding: 2px 4px; font: inherit; }
+#lkd-yt-panel input[type=range] { width: 140px; accent-color: #7c5cff; }
+#lkd-yt-panel button.lkd-b { background: #2a2360; color: #fff; border: 1px solid #5b44d6; border-radius: 7px; padding: 5px 9px; font: inherit; cursor: pointer; margin: 2px 4px 2px 0; }
+#lkd-yt-panel button.lkd-b:hover { background: #3a2f85; }
+#lkd-yt-panel button.lkd-b.lkd-on { background: #6a4dff; }
+#lkd-yt-panel .lkd-close { background: none; border: none; color: #bbb; font-size: 20px; cursor: pointer; line-height: 1; }
+#lkd-yt-panel .lkd-note { color: #9b95c7; font-size: 12px; }
+#lkd-yt-panel a { color: #b69cff; }
+`;
+        const style = el("style", { id: "lkd-yt-style" });
+        style.textContent = css;
+        (document.head || document.documentElement).appendChild(style);
+    }
+
+    // ------------------------------------------------------------------ On-screen display
+    let osdTimer = null;
+    function osd(text) {
+        const p = player();
+        if (!p)
+            return;
+        let box = document.getElementById("lkd-yt-osd");
+        if (!box || box.parentNode !== p) {
+            if (box)
+                box.remove();
+            box = el("div", { id: "lkd-yt-osd" });
+            p.appendChild(box);
+        }
+        box.textContent = text;
+        box.style.opacity = "1";
+        clearTimeout(osdTimer);
+        osdTimer = setTimeout(() => (box.style.opacity = "0"), 1100);
+    }
+
+    // ------------------------------------------------------------------ Quality, speed, volume
+    const QORDER = ["tiny", "small", "medium", "large", "hd720", "hd1080", "hd1440", "hd2160", "hd2880", "highres"];
+    function applyQuality() {
+        if (S.quality === "auto")
+            return true;
+        const p = player();
+        if (!p || typeof p.getAvailableQualityLevels !== "function")
+            return false;
+        let levels = [];
+        try {
+            levels = p.getAvailableQualityLevels().filter(q => q !== "auto");
+        } catch (e) {}
+        if (!levels.length)
+            return false;
+        const want = QORDER.indexOf(S.quality);
+        const pick = levels.find(q => QORDER.indexOf(q) <= want) || levels[levels.length - 1];
+        try {
+            if (p.setPlaybackQualityRange)
+                p.setPlaybackQualityRange(pick, pick);
+        } catch (e) {}
+        try {
+            if (p.setPlaybackQuality)
+                p.setPlaybackQuality(pick);
+        } catch (e) {}
+        return true;
+    }
+
+    function applySpeed() {
+        const rate = Number(S.speed) || 1;
+        const p = player();
+        try {
+            if (p && p.setPlaybackRate) {
+                p.setPlaybackRate(rate);
+                return;
+            }
+        } catch (e) {}
+        const v = video();
+        if (v)
+            v.playbackRate = rate;
+    }
+
+    function getVolume() {
+        const p = player();
+        try {
+            if (p && p.getVolume)
+                return p.isMuted && p.isMuted() ? 0 : p.getVolume();
+        } catch (e) {}
+        const v = video();
+        return v ? (v.muted ? 0 : Math.round(v.volume * 100)) : 0;
+    }
+    function setVolume(value) {
+        const vol = Math.max(0, Math.min(100, Math.round(value)));
+        const p = player();
+        let done = false;
+        try {
+            if (p && p.setVolume) {
+                p.setVolume(vol);
+                if (vol > 0 && p.unMute)
+                    p.unMute();
+                if (vol === 0 && p.mute)
+                    p.mute();
+                done = true;
+            }
+        } catch (e) {}
+        const v = video();
+        if (!done && v) {
+            v.volume = vol / 100;
+            v.muted = vol === 0;
+        }
+        osd(vol === 0 ? "🔇 Muted" : `🔊 Volume ${vol}%`);
+    }
+
+    function onWheel(e) {
+        if (!S.wheelVolume || e.ctrlKey || e.metaKey)
+            return;
+        if (e.target.closest && (e.target.closest("#lkd-yt-panel") || e.target.closest(".ytp-settings-menu") || e.target.closest(".ytp-panel")))
+            return;
+        e.preventDefault();
+        e.stopPropagation();
+        const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 400 : 1;
+        state.wheelAcc += e.deltaY * unit;
+        const threshold = 40;
+        if (Math.abs(state.wheelAcc) < threshold)
+            return;
+        const steps = Math.trunc(state.wheelAcc / threshold);
+        state.wheelAcc -= steps * threshold;
+        setVolume(getVolume() - steps * (Number(S.volumeStep) || 5));
+    }
+
+    // ------------------------------------------------------------------ Snapshots, repeat, filters
+    function snapshot() {
+        const v = video();
+        if (!v || !v.videoWidth) {
+            osd("No video frame yet");
+            return;
+        }
+        const c = document.createElement("canvas");
+        const turned = state.rotate % 180 !== 0;
+        c.width = turned ? v.videoHeight : v.videoWidth;
+        c.height = turned ? v.videoWidth : v.videoHeight;
+        const ctx = c.getContext("2d");
+        try {
+            ctx.filter = filterString() || "none";
+        } catch (e) {}
+        ctx.translate(c.width / 2, c.height / 2);
+        if (state.rotate)
+            ctx.rotate((state.rotate * Math.PI) / 180);
+        if (state.mirror)
+            ctx.scale(-1, 1);
+        ctx.drawImage(v, -v.videoWidth / 2, -v.videoHeight / 2, v.videoWidth, v.videoHeight);
+        const type = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp" }[S.snapshotFormat] || "image/png";
+        const title = (document.title || "YouTube").replace(/ - YouTube$/, "").replace(/[^\p{L}\p{N} _.-]+/gu, " ").trim().slice(0, 80) || "YouTube";
+        const t = Math.floor(v.currentTime);
+        const stamp = `${Math.floor(t / 3600)}h${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}m${String(t % 60).padStart(2, "0")}s`;
+        try {
+            c.toBlob(blob => {
+                if (!blob) {
+                    osd("This video can't be captured");
+                    return;
+                }
+                const ext = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
+                const url = URL.createObjectURL(blob);
+                const a = el("a", { href: url, download: `${title} ${stamp}.${ext}`, style: "display:none" });
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+                osd("📷 Snapshot saved to Downloads");
+            }, type, 0.95);
+        } catch (e) {
+            osd("This video can't be captured");
+        }
+    }
+
+    function toggleLoop(force) {
+        state.loop = typeof force === "boolean" ? force : !state.loop;
+        const v = video();
+        if (v)
+            v.loop = state.loop;
+        osd(state.loop ? "🔁 Repeat on" : "Repeat off");
+        refreshButtons();
+        refreshPanel();
+    }
+
+    function fmt(t) {
+        if (t === null || t === undefined)
+            return "–";
+        t = Math.floor(t);
+        const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+        return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s).padStart(2, "0")}`;
+    }
+
+    function onTimeUpdate() {
+        const v = video();
+        if (!v || state.a === null || state.b === null || state.b <= state.a)
+            return;
+        if (v.currentTime >= state.b || v.currentTime < state.a - 1)
+            v.currentTime = state.a;
+    }
+
+    function filterString() {
+        const f = state.filters;
+        const parts = [];
+        if (f.brightness !== 100) parts.push(`brightness(${f.brightness}%)`);
+        if (f.contrast !== 100) parts.push(`contrast(${f.contrast}%)`);
+        if (f.saturate !== 100) parts.push(`saturate(${f.saturate}%)`);
+        if (f.grayscale) parts.push(`grayscale(${f.grayscale}%)`);
+        if (f.sepia) parts.push(`sepia(${f.sepia}%)`);
+        if (f.hue) parts.push(`hue-rotate(${f.hue}deg)`);
+        if (f.invert) parts.push(`invert(${f.invert}%)`);
+        return parts.join(" ");
+    }
+
+    function applyVideoLook() {
+        const v = video();
+        if (!v)
+            return;
+        v.style.filter = filterString();
+        const t = [];
+        if (state.rotate) {
+            t.push(`rotate(${state.rotate}deg)`);
+            if (state.rotate % 180 !== 0 && v.videoWidth && v.videoHeight)
+                t.push(`scale(${Math.min(v.videoHeight / v.videoWidth, v.videoWidth / v.videoHeight).toFixed(3)})`);
+        }
+        if (state.mirror)
+            t.push("scaleX(-1)");
+        v.style.transform = t.join(" ");
+        v.loop = state.loop;
+    }
+
+    const PRESETS = {
+        Normal: {},
+        Vivid: { contrast: 112, saturate: 150 },
+        Warm: { sepia: 25, saturate: 120 },
+        Cool: { hue: 15, saturate: 110, brightness: 103 },
+        Bright: { brightness: 125 },
+        Cinema: { contrast: 120, saturate: 85, brightness: 95 },
+        "B&W": { grayscale: 100 },
+        Sepia: { sepia: 100 },
+        Invert: { invert: 100 },
+    };
+
+    // ------------------------------------------------------------------ Cinema mode and page options
+    function applyPage() {
+        ensureStyle();
+        const h = document.documentElement;
+        h.classList.toggle("lkd-hide-comments", !!S.hideComments);
+        h.classList.toggle("lkd-hide-related", !!S.hideRelated);
+        h.classList.toggle("lkd-hide-endcards", !!S.hideEndCards);
+        h.classList.toggle("lkd-hide-shorts", !!S.hideShorts);
+        if (S.night) {
+            if (!h.hasAttribute("dark")) {
+                h.setAttribute("dark", "true");
+                state.nightApplied = true;
+            }
+        } else if (state.nightApplied) {
+            h.removeAttribute("dark");
+            state.nightApplied = false;
+        }
+        const wantCinema = !!S.cinema && isWatch();
+        h.classList.toggle("lkd-cinema", wantCinema);
+        let shade = document.getElementById("lkd-yt-cinema");
+        if (wantCinema) {
+            if (!shade) {
+                shade = el("div", { id: "lkd-yt-cinema", title: "Click to turn cinema mode off", onclick: () => setOption("cinema", false) });
+                document.body.appendChild(shade);
+            }
+            const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaColor) ? S.cinemaColor : "#000000";
+            const alpha = Math.max(0, Math.min(100, Number(S.cinemaOpacity) || 90)) / 100;
+            const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
+            shade.style.background = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+        } else if (shade) {
+            shade.remove();
+        }
+    }
+
+    function setOption(key, value) {
+        S[key] = value;
+        save();
+        applyPage();
+        if (key === "quality")
+            applyQuality();
+        if (key === "speed")
+            applySpeed();
+        if (key === "cinema")
+            osd(value ? "💡 Cinema mode on" : "Cinema mode off");
+        refreshButtons();
+        refreshPanel();
+    }
+
+    // ------------------------------------------------------------------ Player buttons
+    function makeButton(id, label, iconPath, action) {
+        return el("button", { id, class: "ytp-button lkd-yt-btn", title: label, "aria-label": label, onclick: e => {
+            e.preventDefault();
+            e.stopPropagation();
+            action();
+        } }, [icon(iconPath)]);
+    }
+
+    function ensureButtons() {
+        const controls = $("#movie_player .ytp-right-controls");
+        if (!controls || document.getElementById("lkd-yt-buttons"))
+            return;
+        const box = el("span", { id: "lkd-yt-buttons", style: "display:inline-flex;height:100%;vertical-align:top" }, [
+            makeButton("lkd-yt-snap", "Snapshot (save this frame)", ICONS.camera, snapshot),
+            makeButton("lkd-yt-loop", "Repeat this video", ICONS.loop, () => toggleLoop()),
+            makeButton("lkd-yt-cine", "Cinema mode", ICONS.cinema, () => setOption("cinema", !S.cinema)),
+            makeButton("lkd-yt-tools", "Lockedemus YouTube tools", ICONS.tools, () => togglePanel()),
+        ]);
+        controls.insertBefore(box, controls.firstChild);
+        refreshButtons();
+    }
+
+    function refreshButtons() {
+        const set = (id, on) => {
+            const b = document.getElementById(id);
+            if (b)
+                b.classList.toggle("lkd-on", !!on);
+        };
+        set("lkd-yt-loop", state.loop || (state.a !== null && state.b !== null));
+        set("lkd-yt-cine", S.cinema);
+        set("lkd-yt-tools", !!document.getElementById("lkd-yt-panel"));
+    }
+
+    // ------------------------------------------------------------------ Panel
+    function checkbox(key, label) {
+        const input = el("input", { type: "checkbox", onchange: e => setOption(key, e.target.checked) });
+        input.checked = !!S[key];
+        return el("label", { class: "lkd-row" }, [el("span", { text: label }), input]);
+    }
+    function select(key, label, options, numeric) {
+        const s = el("select", { onchange: e => setOption(key, numeric ? Number(e.target.value) : e.target.value) },
+            options.map(([value, text]) => el("option", { value, text })));
+        s.value = String(S[key]);
+        return el("label", { class: "lkd-row" }, [el("span", { text: label }), s]);
+    }
+    function slider(label, min, max, value, oninput) {
+        const r = el("input", { type: "range", min, max, value, oninput: e => oninput(Number(e.target.value)) });
+        return el("label", { class: "lkd-row" }, [el("span", { text: label }), r]);
+    }
+    function button(text, action, on) {
+        return el("button", { class: "lkd-b" + (on ? " lkd-on" : ""), onclick: e => {
+            e.preventDefault();
+            action();
+        } }, [text]);
+    }
+
+    function buildPanel() {
+        const v = video();
+        const filters = state.filters;
+        const setFilter = (k, val) => {
+            filters[k] = val;
+            applyVideoLook();
+        };
+        return el("div", { id: "lkd-yt-panel", onwheel: e => e.stopPropagation() }, [
+            el("h2", {}, [el("span", { text: "YouTube tools" }), el("button", { class: "lkd-close", title: "Close", onclick: () => togglePanel(false) }, ["×"])]),
+            el("div", { class: "lkd-note", text: "Built into Lockedemus. Settings stay on this Mac." }),
+
+            el("h3", { text: "Playback" }),
+            select("quality", "Start videos in", [["highres", "Best available"], ["hd2160", "4K (2160p)"], ["hd1440", "1440p"], ["hd1080", "1080p HD"], ["hd720", "720p HD"], ["large", "480p"], ["medium", "360p"], ["small", "240p"], ["tiny", "144p"], ["auto", "YouTube decides"]]),
+            select("speed", "Playback speed", [["0.5", "0.5×"], ["0.75", "0.75×"], ["1", "Normal"], ["1.25", "1.25×"], ["1.5", "1.5×"], ["1.75", "1.75×"], ["2", "2×"]], true),
+            checkbox("wheelVolume", "Change volume with the scroll wheel over the video"),
+            select("volumeStep", "Volume step", [["2", "2%"], ["5", "5%"], ["10", "10%"]], true),
+            checkbox("stopAutoplayNext", "Don't play the next video automatically"),
+            checkbox("pauseOnOpen", "Don't start videos until I press play"),
+            checkbox("autoTheater", "Open videos in the wide (theater) view"),
+
+            el("h3", { text: "Cinema mode" }),
+            checkbox("cinema", "Dim everything around the video"),
+            (() => {
+                const c = el("input", { type: "color", value: S.cinemaColor, oninput: e => setOption("cinemaColor", e.target.value) });
+                return el("label", { class: "lkd-row" }, [el("span", { text: "Light color" }), c]);
+            })(),
+            el("div", {}, ["#05030f", "#000000", "#1a0b3d", "#0b1f3d", "#3d0b2a", "#0b3d2e", "#3d2a0b", "#ffffff"].map(color =>
+                el("button", { class: "lkd-b", title: color, style: `width:24px;height:20px;padding:0;background:${color}`, onclick: () => setOption("cinemaColor", color) }))),
+            slider("Dimming", 40, 100, S.cinemaOpacity, val => setOption("cinemaOpacity", val)),
+
+            el("h3", { text: "Repeat" }),
+            el("div", {}, [
+                button(state.loop ? "Repeat whole video: on" : "Repeat whole video: off", () => toggleLoop(), state.loop),
+            ]),
+            el("div", { class: "lkd-note", text: `Repeat a part: from ${fmt(state.a)} to ${fmt(state.b)}` }),
+            el("div", {}, [
+                button("Set start here", () => {
+                    if (v) state.a = v.currentTime;
+                    refreshPanel();
+                    refreshButtons();
+                }),
+                button("Set end here", () => {
+                    if (v) state.b = v.currentTime;
+                    if (v && state.a !== null && state.b > state.a) v.currentTime = state.a;
+                    refreshPanel();
+                    refreshButtons();
+                }),
+                button("Clear", () => {
+                    state.a = state.b = null;
+                    refreshPanel();
+                    refreshButtons();
+                }),
+            ]),
+
+            el("h3", { text: "Snapshot" }),
+            select("snapshotFormat", "Save frames as", [["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP"]]),
+            el("div", {}, [button("Save this frame", snapshot)]),
+
+            el("h3", { text: "Picture" }),
+            el("div", {}, Object.keys(PRESETS).map(name => button(name, () => {
+                state.filters = Object.assign({}, FILTERS_DEFAULT, PRESETS[name]);
+                applyVideoLook();
+                refreshPanel();
+            }))),
+            slider("Brightness", 30, 200, filters.brightness, val => setFilter("brightness", val)),
+            slider("Contrast", 30, 200, filters.contrast, val => setFilter("contrast", val)),
+            slider("Color", 0, 250, filters.saturate, val => setFilter("saturate", val)),
+            el("div", {}, [
+                button("Mirror", () => {
+                    state.mirror = !state.mirror;
+                    applyVideoLook();
+                    refreshPanel();
+                }, state.mirror),
+                button("Rotate", () => {
+                    state.rotate = (state.rotate + 90) % 360;
+                    applyVideoLook();
+                    refreshPanel();
+                }, state.rotate !== 0),
+                button("Reset picture", () => {
+                    state.filters = Object.assign({}, FILTERS_DEFAULT);
+                    state.mirror = false;
+                    state.rotate = 0;
+                    applyVideoLook();
+                    refreshPanel();
+                }),
+            ]),
+
+            el("h3", { text: "Page" }),
+            checkbox("expandDescription", "Open the full video description"),
+            checkbox("night", "Night mode (dark YouTube)"),
+            checkbox("hideComments", "Hide comments"),
+            checkbox("hideRelated", "Hide related videos"),
+            checkbox("hideEndCards", "Hide end-screen cards and annotations"),
+            checkbox("hideShorts", "Hide Shorts shelves"),
+
+            el("h3", { text: "History" }),
+            el("div", {}, [el("a", { href: "/feed/history", text: "View and delete your watch history" })]),
+            el("div", { style: "margin-top:10px" }, [button("Restore default settings", () => {
+                Object.assign(S, DEFAULTS);
+                save();
+                applyPage();
+                applyQuality();
+                applySpeed();
+                refreshButtons();
+                refreshPanel();
+            })]),
+        ]);
+    }
+
+    function togglePanel(force) {
+        const existing = document.getElementById("lkd-yt-panel");
+        const open = typeof force === "boolean" ? force : !existing;
+        if (existing)
+            existing.remove();
+        if (open) {
+            ensureStyle();
+            (document.fullscreenElement || document.body).appendChild(buildPanel());
+        }
+        refreshButtons();
+    }
+
+    function refreshPanel() {
+        const existing = document.getElementById("lkd-yt-panel");
+        if (!existing)
+            return;
+        const scroll = existing.scrollTop;
+        const parent = existing.parentNode;
+        const next = buildPanel();
+        parent.replaceChild(next, existing);
+        next.scrollTop = scroll;
+    }
+
+    // ------------------------------------------------------------------ Per-video work
+    function currentVideoId() {
+        const p = player();
+        try {
+            if (p && p.getVideoData) {
+                const id = p.getVideoData().video_id;
+                if (id)
+                    return id;
+            }
+        } catch (e) {}
+        return new URLSearchParams(location.search).get("v");
+    }
+
+    function attachVideo() {
+        const v = video();
+        if (v && !v.__lkd) {
+            v.__lkd = true;
+            v.addEventListener("timeupdate", onTimeUpdate);
+            v.addEventListener("playing", () => {
+                if (S.pauseOnOpen && state.pauseUntil && Date.now() < state.pauseUntil) {
+                    state.pauseUntil = 0;
+                    v.pause();
+                    osd("⏸ Press play to start");
+                }
+            });
+            v.addEventListener("loadedmetadata", applyVideoLook);
+        }
+        const p = player();
+        if (p && !p.__lkd) {
+            p.__lkd = true;
+            p.addEventListener("wheel", onWheel, { passive: false, capture: true });
+        }
+    }
+
+    function onNewVideo(id) {
+        state.videoId = id;
+        state.qualityTries = 0;
+        state.expanded = false;
+        state.autonavDone = false;
+        state.theaterDone = false;
+        state.a = state.b = null;
+        state.pauseUntil = Date.now() + 8000;
+        const v = video();
+        if (S.pauseOnOpen && v && !v.paused && v.currentTime < 5) {
+            state.pauseUntil = 0;
+            v.pause();
+        }
+        applySpeed();
+        applyVideoLook();
+        refreshButtons();
+        refreshPanel();
+    }
+
+    function tick() {
+        applyPage();
+        if (!isWatch())
+            return;
+        attachVideo();
+        ensureButtons();
+        const id = currentVideoId();
+        if (id && id !== state.videoId)
+            onNewVideo(id);
+        // NB: Keep setting it for the first few seconds, since the player can switch back while it starts.
+        if (state.qualityTries < 15) {
+            state.qualityTries++;
+            if (applyQuality() && state.qualityTries >= 4)
+                state.qualityTries = 99;
+        }
+        if (S.stopAutoplayNext && !state.autonavDone) {
+            const toggle = $('.ytp-autonav-toggle-button[aria-checked="true"]');
+            if (toggle) {
+                toggle.click();
+                state.autonavDone = true;
+            } else if ($('.ytp-autonav-toggle-button[aria-checked="false"]')) {
+                state.autonavDone = true;
+            }
+        }
+        if (S.autoTheater && !state.theaterDone) {
+            const flexy = $("ytd-watch-flexy");
+            const size = $("#movie_player .ytp-size-button");
+            if (flexy && size) {
+                if (!flexy.hasAttribute("theater"))
+                    size.click();
+                state.theaterDone = true;
+            }
+        }
+        if (S.expandDescription && !state.expanded) {
+            const more = $("ytd-watch-metadata #description-inline-expander #expand") || $("ytd-watch-metadata tp-yt-paper-button#expand") || $("#description #expand");
+            if (more && more.offsetParent !== null) {
+                more.click();
+                state.expanded = true;
+            }
+        }
+    }
+
+    document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && document.getElementById("lkd-yt-panel"))
+            togglePanel(false);
+    }, true);
+    document.addEventListener("yt-navigate-finish", () => setTimeout(tick, 250));
+    setInterval(tick, 1000);
+    tick();
+
+    window.__lockedemusYouTube = { refresh: tick, togglePanel, snapshot, toggleLoop };
+})();
+)LKDR"sv;
+
 }

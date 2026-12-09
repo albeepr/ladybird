@@ -466,6 +466,7 @@ private:
     QAction* m_show_passwords_action { nullptr };
     // Lockedemus: everyday.
     QAction* m_reader_mode_action { nullptr };
+    QAction* m_youtube_tools_action { nullptr }; // Lockedemus: youtube.
     QAction* m_force_dark_action { nullptr };
     QAction* m_screenshot_action { nullptr };
     QAction* m_lock_action { nullptr };

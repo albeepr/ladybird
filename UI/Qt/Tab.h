@@ -134,6 +134,10 @@ public:
     // Lockedemus: everyday.
     void toggle_reader_mode();
     void apply_dark_mode_for_websites();
+    // Lockedemus: youtube.
+    void apply_youtube_tools();
+    void toggle_youtube_tools_panel();
+    bool is_on_youtube();
 
     void request_close();
     void request_window_close_preflight(Function<void(bool)> on_complete);

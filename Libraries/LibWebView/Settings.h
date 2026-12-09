@@ -185,6 +185,8 @@ enum class ConfigVariableID : u8 {
     AppLock,
     AppLockMinutes,
     ForceDarkWebsites,
+    // Lockedemus: youtube.
+    YouTubeTools,
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     UpdateCheckInterval,
 #endif

@@ -365,6 +365,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_load_finish = [this](auto const&) {
         maybe_offer_saved_login(); // Lockedemus: fill password.
+        apply_youtube_tools(); // Lockedemus: youtube.
         emit lockedemus_state_changed(); // Lockedemus: toolbar.
         m_suppress_javascript_dialogs_until_navigation = false;
     };
@@ -2040,6 +2041,34 @@ void Tab::apply_dark_mode_for_websites()
     if (!view().url().scheme().is_one_of("http"sv, "https"sv))
         return;
     view().run_javascript(MUST(String::from_utf8(FORCE_DARK_SCRIPT)));
+}
+
+
+// Lockedemus: youtube.
+bool Tab::is_on_youtube()
+{
+    auto const& url = view().url();
+    if (!url.scheme().is_one_of("http"sv, "https"sv))
+        return false;
+    auto host = ByteString::formatted("{}", url.serialized_host()).to_lowercase();
+    return host == "youtube.com"sv || host.ends_with(".youtube.com"sv);
+}
+
+void Tab::apply_youtube_tools()
+{
+    auto const& enabled = Application::settings().config_variable(WebView::ConfigVariableID::YouTubeTools);
+    if (enabled.is_bool() && !enabled.as_bool())
+        return;
+    if (!is_on_youtube())
+        return;
+    view().run_javascript(MUST(String::from_utf8(YOUTUBE_TOOLS_SCRIPT)));
+}
+
+void Tab::toggle_youtube_tools_panel()
+{
+    if (!is_on_youtube())
+        return;
+    view().run_javascript(MUST(String::formatted("{}\nwindow.__lockedemusYouTube && window.__lockedemusYouTube.togglePanel();", YOUTUBE_TOOLS_SCRIPT)));
 }
 
 }

@@ -155,6 +155,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
     }
     // Lockedemus: everyday.
     view_menu->addAction(m_reader_mode_action);
+    view_menu->addAction(m_youtube_tools_action); // Lockedemus: youtube.
     view_menu->addAction(m_screenshot_action);
     view_menu->addAction(m_force_dark_action);
     view_menu->addSeparator();
@@ -380,6 +381,12 @@ void Application::create_application_actions(PageOptions const& options)
             tab->toggle_reader_mode();
     });
     m_reader_mode_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y));
+    // Lockedemus: youtube.
+    m_youtube_tools_action = make_action("&YouTube Tools"sv, [this]() {
+        if (auto* tab = active_tab())
+            tab->toggle_youtube_tools_panel();
+    });
+    m_youtube_tools_action->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y));
     m_force_dark_action = make_action("Dar&k Mode for All Websites"sv);
     m_force_dark_action->setCheckable(true);
     // Lockedemus: toolbar. The engine's own dark mode, which sites can still be switched out of one by one.

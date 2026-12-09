@@ -279,6 +279,15 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .default_value = false,
         .array_element_type = {},
     },
+    // Lockedemus: youtube.
+    {
+        .id = ConfigVariableID::YouTubeTools,
+        .name = "youtube.tools"sv,
+        .title = "YouTube tools"sv,
+        .description = "On YouTube, add Lockedemus tools: start videos in HD, scroll-wheel volume, cinema mode, snapshots, repeat, picture filters, and options to hide comments and related videos. Open them with the keyhole button in the video player or View > YouTube Tools."sv,
+        .default_value = true,
+        .array_element_type = {},
+    },
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     {
         .id = ConfigVariableID::UpdateCheckInterval,
