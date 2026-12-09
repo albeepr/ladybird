@@ -13,6 +13,7 @@
 #include <LibWebView/CrashReportOutbox.h>
 #include <LibWebView/UserAgent.h>
 #include <UI/Qt/Application.h>
+#include <UI/Qt/AppLock.h>
 #include <UI/Qt/Bookmarks.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
@@ -76,6 +77,7 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
     file_menu->addAction(m_new_tab_action);
     file_menu->addAction(m_new_window_action);
     file_menu->addAction(m_new_private_window_action);
+    file_menu->addAction(m_lock_action); // Lockedemus: everyday.
     file_menu->addAction(m_reopen_recently_closed_tab_action);
     if (for_browser_window == ForBrowserWindow::Yes)
         file_menu->addAction(m_close_current_tab_action);
@@ -151,6 +153,11 @@ QMenuBar* Application::create_application_menu_bar(ForBrowserWindow for_browser_
         }
         view_menu->addSeparator();
     }
+    // Lockedemus: everyday.
+    view_menu->addAction(m_reader_mode_action);
+    view_menu->addAction(m_screenshot_action);
+    view_menu->addAction(m_force_dark_action);
+    view_menu->addSeparator();
     view_menu->addMenu("Color Scheme")->addActions(m_color_scheme_actions->actions());
     view_menu->addMenu("Contrast")->addActions(m_contrast_actions->actions());
     view_menu->addMenu("Motion")->addActions(m_motion_actions->actions());
@@ -366,6 +373,35 @@ void Application::create_application_actions(PageOptions const& options)
     });
     m_toggle_menu_bar_action->setCheckable(true);
     m_toggle_menu_bar_action->setChecked(settings().appearance().show_menu_bar);
+
+    // Lockedemus: everyday.
+    m_reader_mode_action = make_action("&Reader Mode"sv, [this]() {
+        if (auto* tab = active_tab())
+            tab->toggle_reader_mode();
+    });
+    m_reader_mode_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Y));
+    m_force_dark_action = make_action("Dar&k Mode for All Websites"sv);
+    m_force_dark_action->setCheckable(true);
+    {
+        auto const& enabled = settings().config_variable(WebView::ConfigVariableID::ForceDarkWebsites);
+        m_force_dark_action->setChecked(enabled.is_bool() && enabled.as_bool());
+    }
+    QObject::connect(m_force_dark_action, &QAction::toggled, m_application_menu_owner.ptr(), [this](bool checked) {
+        settings().set_config_variable("appearance.force_dark_websites"sv, JsonValue { checked });
+        if (auto* tab = active_tab()) {
+            if (checked)
+                tab->apply_dark_mode_for_websites();
+            else
+                tab->view().reload();
+        }
+    });
+    m_screenshot_action = make_action("Take &Screenshot…"sv, [this]() {
+        if (auto* tab = active_tab(); tab && tab->is_loaded())
+            tab->view().take_screenshot_from_menu();
+    });
+    m_screenshot_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X));
+    m_lock_action = make_action("&Lock Lockedemus"sv, []() { AppLock::the().lock(); });
+    m_lock_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
 
     // Lockedemus: fill password.
     m_fill_password_action = make_action("Fill Saved &Password"sv, [this]() {

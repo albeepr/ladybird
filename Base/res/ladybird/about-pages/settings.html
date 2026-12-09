@@ -993,6 +993,21 @@
             </p>
             <p id="search-empty" class="search-empty" hidden>No settings match this search.</p>
             <div class="tab-panel active" id="tab-appearance" data-title="Appearance">
+                <!-- Lockedemus: everyday. -->
+                <div class="card">
+                    <div class="card-body">
+                        <div class="card-group inline-container control-row">
+                            <label for="lockedemus-force-dark">
+                                Dark mode for all websites
+                                <p class="description">
+                                    Show light websites dark, keeping pictures and videos in their real colors. Also in
+                                    the View menu.
+                                </p>
+                            </label>
+                            <input id="lockedemus-force-dark" type="checkbox" switch />
+                        </div>
+                    </div>
+                </div>
                 <div class="card">
                     <div class="card-body">
                         <div class="card-group inline-container">
@@ -1350,6 +1365,33 @@
                                 </p>
                             </span>
                             <button id="lockedemus-open-trusted" class="secondary-button">Manage…</button>
+                        </div>
+                    </div>
+                </div>
+                <!-- Lockedemus: everyday. -->
+                <h3 class="card-title">App lock</h3>
+                <div class="card">
+                    <div class="card-body">
+                        <div class="card-group inline-container control-row">
+                            <label for="lockedemus-app-lock">
+                                Lock Lockedemus with Touch ID
+                                <p class="description">
+                                    Ask for Touch ID when Lockedemus opens and when you come back to it. Lock it any time
+                                    with ⇧⌘L.
+                                </p>
+                            </label>
+                            <input id="lockedemus-app-lock" type="checkbox" switch />
+                        </div>
+                        <div class="card-group inline-container control-row">
+                            <label for="lockedemus-app-lock-minutes">Lock after it's been in the background for</label>
+                            <select id="lockedemus-app-lock-minutes">
+                                <option value="1">1 minute</option>
+                                <option value="5">5 minutes</option>
+                                <option value="15">15 minutes</option>
+                                <option value="30">30 minutes</option>
+                                <option value="60">1 hour</option>
+                                <option value="240">4 hours</option>
+                            </select>
                         </div>
                     </div>
                 </div>

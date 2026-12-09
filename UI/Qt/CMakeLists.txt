@@ -24,6 +24,7 @@ add_library(ladybird_impl STATIC
     Bookmarks.cpp
     BookmarksBar.cpp
     BookmarksPage.cpp
+    AppLock.cpp
     PasswordStore.cpp
     PasswordsPage.cpp
     DownloadPresentation.cpp

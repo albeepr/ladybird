@@ -131,6 +131,9 @@ public:
     void find_next();
     // Lockedemus: fill password.
     void fill_saved_login();
+    // Lockedemus: everyday.
+    void toggle_reader_mode();
+    void apply_dark_mode_for_websites();
 
     void request_close();
     void request_window_close_preflight(Function<void(bool)> on_complete);

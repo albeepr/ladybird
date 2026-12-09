@@ -239,3 +239,23 @@ document.querySelector("#lockedemus-open-trusted").addEventListener("click", () 
 document.addEventListener("WebUIMessage", event => {
     if (event.detail.name === "loadSettings") loadLockedemusProtections(event.detail.data);
 });
+
+// Lockedemus: everyday.
+LOCKEDEMUS_SWITCHES.push(
+    [document.querySelector("#lockedemus-app-lock"), "security.app_lock"],
+    [document.querySelector("#lockedemus-force-dark"), "appearance.force_dark_websites"]
+);
+for (const [toggle, name] of LOCKEDEMUS_SWITCHES.slice(2)) {
+    toggle.addEventListener("change", () => {
+        ladybird.sendMessage("setConfigVariable", { name, value: toggle.checked });
+    });
+}
+const lockedemusLockMinutes = document.querySelector("#lockedemus-app-lock-minutes");
+lockedemusLockMinutes.addEventListener("change", () => {
+    ladybird.sendMessage("setConfigVariable", { name: "security.app_lock_minutes", value: Number(lockedemusLockMinutes.value) });
+});
+document.addEventListener("WebUIMessage", event => {
+    if (event.detail.name !== "loadSettings") return;
+    const variable = (event.detail.data.configVariableDefinitions || []).find(entry => entry.name === "security.app_lock_minutes");
+    if (variable) lockedemusLockMinutes.value = String(variable.value);
+});

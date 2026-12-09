@@ -181,6 +181,10 @@ enum class ConfigVariableID : u8 {
     // Lockedemus: privacy.
     HttpsOnly,
     StripTrackingParameters,
+    // Lockedemus: everyday.
+    AppLock,
+    AppLockMinutes,
+    ForceDarkWebsites,
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     UpdateCheckInterval,
 #endif

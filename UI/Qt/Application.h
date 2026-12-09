@@ -462,6 +462,11 @@ private:
     // Lockedemus: fill password.
     QAction* m_fill_password_action { nullptr };
     QAction* m_show_passwords_action { nullptr };
+    // Lockedemus: everyday.
+    QAction* m_reader_mode_action { nullptr };
+    QAction* m_force_dark_action { nullptr };
+    QAction* m_screenshot_action { nullptr };
+    QAction* m_lock_action { nullptr };
     QAction* m_find_next_action { nullptr };
     QAction* m_find_previous_action { nullptr };
 

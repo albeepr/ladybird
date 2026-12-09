@@ -36,6 +36,7 @@
 #include <LibWebView/PictureInPictureManager.h>
 #include <LibWebView/ReportSubmission.h>
 #include <UI/Qt/BackgroundTabLoader.h>
+#include <UI/Qt/AppLock.h>
 #include <UI/Qt/BookmarksPage.h>
 #include <UI/Qt/PasswordStore.h>
 #include <UI/Qt/PasswordsPage.h>
@@ -1186,6 +1187,7 @@ void Application::initialize_platform_actions(PageOptions const& options)
 
     if (m_application) {
         m_application_menu_owner = make<QWidget>();
+        AppLock::the().install(); // Lockedemus: everyday.
         create_application_actions(options);
 
         m_action_settings_observer = make<ActionSettingsObserver>(*this);

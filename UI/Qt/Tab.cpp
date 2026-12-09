@@ -22,6 +22,7 @@
 #include <UI/Qt/Application.h>
 #include <UI/Qt/BookmarkPopover.h>
 #include <UI/Qt/BrowserWindow.h>
+#include <UI/Qt/LockedemusScripts.h>
 #include <UI/Qt/PasswordStore.h>
 #include <UI/Qt/PageCard.h>
 #include <QPointer>
@@ -363,6 +364,7 @@ void Tab::initialize(Optional<u64> hub_view_id)
 
     view().on_load_finish = [this](auto const&) {
         maybe_offer_saved_login(); // Lockedemus: fill password.
+        apply_dark_mode_for_websites(); // Lockedemus: everyday.
         m_suppress_javascript_dialogs_until_navigation = false;
     };
 
@@ -2019,6 +2021,24 @@ void Tab::maybe_offer_saved_login()
                             self->fill_saved_login();
                     } });
     m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Sign in with a saved password?"), QStringLiteral("You can also fill a saved password any time with ⌘\\ (Edit › Fill Saved Password)."), AK::move(buttons));
+}
+
+// Lockedemus: everyday.
+void Tab::toggle_reader_mode()
+{
+    if (!view().url().scheme().is_one_of("http"sv, "https"sv))
+        return;
+    view().run_javascript(MUST(String::from_utf8(READER_MODE_SCRIPT)));
+}
+
+void Tab::apply_dark_mode_for_websites()
+{
+    auto const& enabled = Application::settings().config_variable(WebView::ConfigVariableID::ForceDarkWebsites);
+    if (!enabled.is_bool() || !enabled.as_bool())
+        return;
+    if (!view().url().scheme().is_one_of("http"sv, "https"sv))
+        return;
+    view().run_javascript(MUST(String::from_utf8(FORCE_DARK_SCRIPT)));
 }
 
 }

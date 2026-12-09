@@ -254,6 +254,31 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .default_value = true,
         .array_element_type = {},
     },
+    // Lockedemus: everyday.
+    {
+        .id = ConfigVariableID::AppLock,
+        .name = "security.app_lock"sv,
+        .title = "Lock Lockedemus with Touch ID"sv,
+        .description = "Ask for Touch ID or your Mac password when Lockedemus opens, and after it has been in the background for a while."sv,
+        .default_value = true,
+        .array_element_type = {},
+    },
+    {
+        .id = ConfigVariableID::AppLockMinutes,
+        .name = "security.app_lock_minutes"sv,
+        .title = "Lock after this many minutes in the background"sv,
+        .description = "Minutes that Lockedemus can stay in the background before it asks for Touch ID again."sv,
+        .default_value = 15,
+        .array_element_type = {},
+    },
+    {
+        .id = ConfigVariableID::ForceDarkWebsites,
+        .name = "appearance.force_dark_websites"sv,
+        .title = "Dark mode for all websites"sv,
+        .description = "Show light websites dark, keeping pictures and videos in their real colors."sv,
+        .default_value = false,
+        .array_element_type = {},
+    },
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
     {
         .id = ConfigVariableID::UpdateCheckInterval,

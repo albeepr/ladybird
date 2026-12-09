@@ -208,6 +208,9 @@ signals:
     void image_overlay_unavailable();
     void urls_dropped(QList<QUrl> const&);
 
+    // Lockedemus: everyday. Starts the screenshot overlay, which can also take the whole page.
+    void take_screenshot_from_menu() { start_screenshot(); }
+
 private:
     // ^RemoteView
     virtual void did_request_context_menu(WebView::ContextMenuRequest const&) override;
