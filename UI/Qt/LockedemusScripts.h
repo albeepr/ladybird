@@ -3058,10 +3058,15 @@ html.lkd-hide-endcards .ytp-ce-element, html.lkd-hide-endcards .ytp-endscreen-co
 html.lkd-hide-endcards .ytp-cards-button, html.lkd-hide-endcards .iv-branding, html.lkd-hide-endcards .annotation { display: none !important; }
 html.lkd-hide-shorts ytd-reel-shelf-renderer, html.lkd-hide-shorts ytd-rich-shelf-renderer[is-shorts],
 html.lkd-hide-shorts ytd-guide-entry-renderer a[title="Shorts"], html.lkd-hide-shorts ytd-mini-guide-entry-renderer[aria-label="Shorts"] { display: none !important; }
-#lkd-yt-cinema { position: fixed; inset: 0; z-index: 2100; cursor: pointer; }
-html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-container-outer, html.lkd-cinema #player-container,
-html.lkd-cinema #player, html.lkd-cinema #movie_player { position: relative; z-index: 2200 !important; }
-html.lkd-cinema ytd-masthead, html.lkd-cinema #masthead-container { z-index: 1 !important; }
+html.lkd-cinema, html.lkd-cinema body, html.lkd-cinema ytd-app, html.lkd-cinema #content, html.lkd-cinema ytd-page-manager,
+html.lkd-cinema ytd-watch-flexy, html.lkd-cinema #columns, html.lkd-cinema #primary, html.lkd-cinema #primary-inner,
+html.lkd-cinema #full-bleed-container, html.lkd-cinema #player-full-bleed-container { background: var(--lkd-cinema-bg, #05030f) !important; }
+html.lkd-cinema #masthead-container, html.lkd-cinema ytd-masthead, html.lkd-cinema #secondary, html.lkd-cinema #below,
+html.lkd-cinema tp-yt-app-drawer, html.lkd-cinema ytd-mini-guide-renderer, html.lkd-cinema #chat-container {
+  opacity: var(--lkd-cinema-rest, .1) !important; transition: opacity .35s; }
+html.lkd-cinema #masthead-container:hover, html.lkd-cinema ytd-masthead:hover, html.lkd-cinema #secondary:hover, html.lkd-cinema #below:hover,
+html.lkd-cinema tp-yt-app-drawer:hover, html.lkd-cinema ytd-mini-guide-renderer:hover, html.lkd-cinema #chat-container:hover { opacity: .85 !important; }
+html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: none !important; }
 .lkd-yt-btn { position: relative; color: #fff; opacity: .92; }
 .lkd-yt-btn.lkd-on { color: #b69cff; opacity: 1; }
 .lkd-yt-btn:hover { opacity: 1; }
@@ -3329,18 +3334,15 @@ html.lkd-cinema ytd-masthead, html.lkd-cinema #masthead-container { z-index: 1 !
         }
         const wantCinema = !!S.cinema && isWatch();
         h.classList.toggle("lkd-cinema", wantCinema);
-        let shade = document.getElementById("lkd-yt-cinema");
+        const old = document.getElementById("lkd-yt-cinema");
+        if (old)
+            old.remove();
         if (wantCinema) {
-            if (!shade) {
-                shade = el("div", { id: "lkd-yt-cinema", title: "Click to turn cinema mode off", onclick: () => setOption("cinema", false) });
-                document.body.appendChild(shade);
-            }
+            // NB: The page itself is darkened and everything but the player faded, so nothing ever sits over the video.
             const hex = /^#[0-9a-f]{6}$/i.test(S.cinemaColor) ? S.cinemaColor : "#000000";
-            const alpha = Math.max(0, Math.min(100, Number(S.cinemaOpacity) || 90)) / 100;
-            const r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16), b = parseInt(hex.slice(5, 7), 16);
-            shade.style.background = `rgba(${r}, ${g}, ${b}, ${alpha})`;
-        } else if (shade) {
-            shade.remove();
+            const dim = Math.max(0, Math.min(100, Number(S.cinemaOpacity) || 90));
+            h.style.setProperty("--lkd-cinema-bg", hex);
+            h.style.setProperty("--lkd-cinema-rest", String(Math.max(0.03, 1 - dim / 100)));
         }
     }
 
@@ -3436,7 +3438,7 @@ html.lkd-cinema ytd-masthead, html.lkd-cinema #masthead-container { z-index: 1 !
             checkbox("autoTheater", "Open videos in the wide (theater) view"),
 
             el("h3", { text: "Cinema mode" }),
-            checkbox("cinema", "Dim everything around the video"),
+            checkbox("cinema", "Darken the page around the video"),
             (() => {
                 const c = el("input", { type: "color", value: S.cinemaColor, oninput: e => setOption("cinemaColor", e.target.value) });
                 return el("label", { class: "lkd-row" }, [el("span", { text: "Light color" }), c]);
