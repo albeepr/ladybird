@@ -945,6 +945,18 @@ QIcon create_chrome_icon(ChromeIcon icon, QPalette const& palette, ChromeStyle::
     return create_chrome_icon(icon, chrome_icon_painter_path(icon), palette, activity, logical_size);
 }
 
+// Owlguard: colorful toolbar.
+QIcon create_colored_chrome_icon(ChromeIcon icon, QColor const& color, QPalette const& palette, ChromeStyle::WindowActivity activity, int logical_size)
+{
+    auto colors = chrome_icon_colors(icon, palette, activity);
+    if (activity != ChromeStyle::WindowActivity::Inactive) {
+        colors.normal = color;
+        colors.active = color.lighter(112);
+        colors.selected = color;
+    }
+    return QIcon(new ChromeIconEngine(icon, chrome_icon_painter_path(icon), colors, logical_size));
+}
+
 // The icon is two lines, each with a knob on it, the top one to the right and the bottom one to the left. The knobs
 // slide past each other as the travel goes from 0 to 1, and each line breaks around its knob.
 QIcon create_site_settings_icon(QPalette const& palette, qreal knob_travel)

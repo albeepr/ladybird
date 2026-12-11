@@ -477,7 +477,7 @@ private:
     QTimer m_stop_to_reload_timer;
 };
 
-static constexpr QSize TOOLBAR_BUTTON_SIZE { 32, 28 };
+static constexpr QSize TOOLBAR_BUTTON_SIZE { 36, 32 }; // Owlguard: colorful toolbar: was 32 x 28.
 
 // The downloads button appears at the end of the toolbar once there are downloads, and opens the list of them. While
 // they are under way, a ring around it fills as they progress, or turns while their progress is not known. A failed
@@ -492,6 +492,7 @@ static QIcon lockedemus_picture_in_picture_icon(QColor const& color)
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(TOOLBAR_ICON_SIZE / 18.0, TOOLBAR_ICON_SIZE / 18.0); // Drawn on an 18-point grid.
         painter.setPen(QPen(color, 1.5));
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(QRectF(1.75, 3.25, 14.5, 11.5), 2.2, 2.2);
@@ -514,6 +515,7 @@ static QIcon lockedemus_split_icon(QColor const& color)
         pixmap.fill(Qt::transparent);
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(TOOLBAR_ICON_SIZE / 18.0, TOOLBAR_ICON_SIZE / 18.0); // Drawn on an 18-point grid.
         painter.setPen(QPen(color, 1.5));
         painter.setBrush(Qt::NoBrush);
         painter.drawRoundedRect(QRectF(1.75, 3.25, 14.5, 11.5), 2.2, 2.2);
@@ -2248,20 +2250,35 @@ void WindowToolbar::update_chrome_style()
 void WindowToolbar::recreate_icons()
 {
     auto activity = ChromeStyle::window_activity(*this);
-    m_navigate_back_action.action().setIcon(create_chrome_icon(ChromeIcon::Back, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_navigate_forward_action.action().setIcon(create_chrome_icon(ChromeIcon::Forward, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_reload_action->setIcon(create_chrome_icon(ChromeIcon::Reload, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_stop_action->setIcon(create_chrome_icon(ChromeIcon::Stop, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_home_action->setIcon(create_chrome_icon(ChromeIcon::Home, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_downloads_button->setIcon(create_chrome_icon(ChromeIcon::Download, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    auto palette = Theme::chrome_palette(*this);
+    // Owlguard: colorful toolbar. Each button in a color of its own, lighter on a dark toolbar.
+    bool dark = palette.color(QPalette::Window).lightness() < 128;
+    auto tint = [&](QRgb rgb) {
+        QColor color = QColor::fromRgb(rgb);
+        return dark ? color.lighter(150) : color;
+    };
+    auto colored = [&](ChromeIcon icon, QRgb rgb) {
+        return create_colored_chrome_icon(icon, tint(rgb), palette, activity, TOOLBAR_ICON_SIZE);
+    };
+    auto inactive = activity == ChromeStyle::WindowActivity::Inactive;
+    auto custom_color = [&](QRgb rgb) {
+        return inactive ? Theme::chrome(palette).muted : tint(rgb);
+    };
+
+    m_navigate_back_action.action().setIcon(colored(ChromeIcon::Back, 0x2563EB));
+    m_navigate_forward_action.action().setIcon(colored(ChromeIcon::Forward, 0x2563EB));
+    m_reload_action->setIcon(colored(ChromeIcon::Reload, 0x0D9488));
+    m_stop_action->setIcon(colored(ChromeIcon::Stop, 0xDC2626));
+    m_home_action->setIcon(colored(ChromeIcon::Home, 0xD97706));
+    m_downloads_button->setIcon(colored(ChromeIcon::Download, 0x0284C7));
     // Lockedemus: toolbar.
-    m_reader_button->setIcon(create_chrome_icon(ChromeIcon::Document, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_blocking_button->setIcon(create_chrome_icon(ChromeIcon::ContentBlocking, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_dark_button->setIcon(create_chrome_icon(ChromeIcon::Moon, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
-    m_picture_in_picture_button->setIcon(lockedemus_picture_in_picture_icon(Theme::chrome_palette(*this).color(QPalette::ButtonText)));
-    m_split_button->setIcon(lockedemus_split_icon(Theme::chrome_palette(*this).color(QPalette::ButtonText)));
+    m_reader_button->setIcon(colored(ChromeIcon::Document, 0x7C3AED));
+    m_blocking_button->setIcon(colored(ChromeIcon::ContentBlocking, 0x16A34A));
+    m_dark_button->setIcon(colored(ChromeIcon::Moon, 0x4F46E5));
+    m_picture_in_picture_button->setIcon(lockedemus_picture_in_picture_icon(custom_color(0xEA580C)));
+    m_split_button->setIcon(lockedemus_split_icon(custom_color(0xDB2777)));
     if (m_feedback_button)
-        m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+        m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, palette, activity, TOOLBAR_ICON_SIZE));
     update_window_control_icons();
 }
 

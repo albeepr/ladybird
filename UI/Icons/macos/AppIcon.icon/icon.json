@@ -1,8 +1,8 @@
 {
   "fill": {
     "linear-gradient": [
-      "srgb:0.10588,0.14118,0.40784,1.00000",
-      "srgb:0.03922,0.05098,0.18039,1.00000"
+      "srgb:0.07059,0.07059,0.23529,1.00000",
+      "srgb:0.03922,0.03922,0.15686,1.00000"
     ]
   },
   "fill-specializations": [
@@ -10,8 +10,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "srgb:0.14902,0.15294,0.17647,1.00000",
-          "srgb:0.05490,0.05490,0.07059,1.00000"
+          "srgb:0.07059,0.07059,0.23529,1.00000",
+          "srgb:0.03922,0.03922,0.15686,1.00000"
         ]
       }
     }
@@ -23,21 +23,21 @@
           "glass": false,
           "image-name-specializations": [
             {
-              "value": "mark.svg"
+              "value": "owlguard.png"
             },
             {
               "appearance": "dark",
-              "value": "mark-dark.svg"
+              "value": "owlguard.png"
             },
             {
               "appearance": "tinted",
-              "value": "mark-mono.svg"
+              "value": "owlguard-mono.png"
             }
           ],
-          "name": "Mark"
+          "name": "Owlguard"
         }
       ],
-      "name": "Mark",
+      "name": "Owlguard",
       "shadow": {
         "kind": "none",
         "opacity": 0.5

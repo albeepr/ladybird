@@ -77,7 +77,7 @@ constexpr inline auto ICON_DEVICE_PIXEL_RATIOS = to_array({ 1, 2, 3 });
 // Chrome icons are drawn on a canvas of this size.
 constexpr inline int CHROME_ICON_CANVAS_SIZE = 16;
 // The toolbar's buttons show their icons larger than the controls inside the address field.
-constexpr inline int TOOLBAR_ICON_SIZE = 18;
+constexpr inline int TOOLBAR_ICON_SIZE = 21; // Owlguard: colorful toolbar: was 18.
 
 QIcon load_icon_from_uri(StringView);
 QPixmap favicon_with_rounded_corners(QPixmap const&);
@@ -91,6 +91,8 @@ QIcon create_reload_to_stop_icon(QPalette const&, ChromeStyle::WindowActivity, q
 QIcon create_translate_icon(QPalette const&, bool page_is_translated);
 // The icon in one color, whatever its state.
 QIcon create_chrome_icon(ChromeIcon, QColor const&);
+// Owlguard: colorful toolbar. A toolbar icon in a color of its own; muted like the others in an inactive window.
+QIcon create_colored_chrome_icon(ChromeIcon, QColor const&, QPalette const&, ChromeStyle::WindowActivity, int logical_size);
 QPixmap create_chrome_icon_pixmap(ChromeIcon, QColor, qreal device_pixel_ratio);
 
 QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio);
