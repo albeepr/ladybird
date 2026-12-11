@@ -2406,7 +2406,7 @@ static HTML::HTMLVideoElement* main_video_for_picture_in_picture(Page& page)
             best = &video;
             return TraversalDecision::Break;
         }
-        auto score = static_cast<double>(video.client_width()) * static_cast<double>(video.client_height()) + (video.paused() ? 0.0 : 1e12);
+        auto score = static_cast<double>(video.video_width()) * static_cast<double>(video.video_height()) + (video.paused() ? 0.0 : 1e12);
         if (score > best_score) {
             best = &video;
             best_score = score;

@@ -48,9 +48,10 @@ option(LADYBIRD_GENERATE_DSYM "Generate dSYM bundles for binaries and libraries 
 option(LADYBIRD_GENERATE_SYMBOL_FILES "Build with debug info and write the symbols of the installed executables to separate files" OFF)
 option(LADYBIRD_BASELINE_CPU_TARGET "Use a common CPU baseline for portable binaries and ccache sharing" OFF)
 
-set(LADYBIRD_BROWSER_NAME "Ladybird" CACHE STRING "Name of the browser built around the Ladybird engine")
-if (LADYBIRD_BROWSER_NAME STREQUAL "")
-    set(LADYBIRD_BROWSER_NAME "Ladybird")
+# Lockedemus: rebrand. A build folder made before the rename keeps the old name in its cache, so that one is replaced too.
+set(LADYBIRD_BROWSER_NAME "Lockedemus" CACHE STRING "Name of the browser built around the Ladybird engine")
+if (LADYBIRD_BROWSER_NAME STREQUAL "" OR LADYBIRD_BROWSER_NAME STREQUAL "Ladybird")
+    set(LADYBIRD_BROWSER_NAME "Lockedemus" CACHE STRING "Name of the browser built around the Ladybird engine" FORCE)
 endif()
 
 set(LADYBIRD_VERSION "" CACHE STRING "Version of a release, such as 2026.46.0")
