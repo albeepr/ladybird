@@ -11,6 +11,7 @@ mod gestures_and_scrollbars;
 mod keys_and_pointer;
 mod scroller_moves;
 mod scrolling;
+mod use_of_scrollers;
 mod wheel;
 
 use crate::async_scroll_update_outbox::{
@@ -27,9 +28,10 @@ use crate::overlays::{ContextOverlays, UIOverlays};
 use crate::scroll_fling_controller::ScrollFlingController;
 use crate::scroll_snap_controller::{ScrollSnapController, SnapScrollStart, StepDecision};
 use crate::scrollbar_controller::{Drag, ScrollbarController};
+use crate::scrollers_in_use::ScrollersInUse;
 use crate::wheel_gesture_routing::{ResolvedLatch, WheelGestureIdAllocator, WheelGestureRouting};
 use libcompositing_rust::css_pixels::CssPixels;
-use libcompositing_rust::display_list::commands::EffectNodeIndex;
+use libcompositing_rust::display_list::commands::{CanvasId, EffectNodeIndex};
 use libcompositing_rust::display_list::replay::layer_filter_cache_key;
 use libcompositing_rust::ipc_types::{
     Compositing_AsyncScrollOperationTracking as AsyncScrollOperationTracking,
@@ -43,7 +45,7 @@ use libcompositing_rust::scrolling::wheel_gesture_identity::TouchpadGestureEnd;
 use libcompositing_rust::scrolling::*;
 use libcompositing_rust::time::{Duration, MonotonicTime};
 use libcompositing_rust::visual_context::{ClipNodeData, EffectNodeData};
-use libgfx_rust::{FloatPoint, FloatSize, IntRect, IntSize, Orientation};
+use libgfx_rust::{AffineTransform, FloatPoint, FloatSize, IntRect, IntSize, Orientation};
 use scroller_moves::{ScrollerMoveCause, VisualViewportMoveCause};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -401,6 +403,7 @@ pub struct ContextState {
     user_input_scroll_counts: HashMap<AsyncScrollNodeStableID, u64>,
     context_user_input_scroll_count: u64,
     wheel_steps_after_scroll_requests: HashMap<AsyncScrollNodeStableID, WheelStepsAfterScrollRequests>,
+    scrollers_in_use: ScrollersInUse,
     // The boxes the last frame brought, whose offsets came from that frame's snapshot.
     scroll_nodes_seeded_by_last_frame: HashSet<AsyncScrollNodeStableID>,
     scroll_offsets_differ_from_last_frame: bool,
@@ -511,6 +514,7 @@ impl ContextState {
             applied_scroll_request_ids: Default::default(),
             user_input_scroll_counts: Default::default(),
             wheel_steps_after_scroll_requests: Default::default(),
+            scrollers_in_use: Default::default(),
             context_user_input_scroll_count: Default::default(),
             scroll_nodes_seeded_by_last_frame: Default::default(),
             scroll_offsets_differ_from_last_frame: Default::default(),
@@ -748,6 +752,10 @@ impl ContextState {
         self.web_content_client_id == web_content_client_id
     }
 
+    pub fn set_still_canvases(&mut self, still_canvases: Vec<CanvasId>) -> bool {
+        self.scene.set_still_canvases(still_canvases)
+    }
+
     pub fn request_display_ticks_if_needed(&mut self, now: MonotonicTime) {
         if self.needs_animation_frames(now) {
             self.host.request_display_ticks(self.context_id);
@@ -779,6 +787,9 @@ impl ContextState {
             }
             ContextTimer::ScrollbarFadeOut => self.request_display_ticks_if_needed(now),
             ContextTimer::RasterScaleOfZoomSettles => return self.scene.settle_raster_scale(),
+            // The frame plans layers for the scrollers now in use.
+            ContextTimer::PointerRest => return self.pointer_came_to_rest(),
+            ContextTimer::CheckOfScrollersInUse => return self.check_scrollers_in_use(),
             ContextTimer::CaretBlink => {
                 self.schedule_next_caret_blink(now);
                 // The frame finds what the blink changes in the content hashes of what draws each caret.
@@ -788,6 +799,8 @@ impl ContextState {
             ContextTimer::BackingStoreShrink
             | ContextTimer::SurplusStoreRetirement
             | ContextTimer::HiddenStoreRetirement
+            | ContextTimer::HiddenLastStoreRetirement
+            | ContextTimer::HiddenTileDrop
             | ContextTimer::SpareTileEviction
             | ContextTimer::TileRasterScratchSurfaceRelease => {}
         }

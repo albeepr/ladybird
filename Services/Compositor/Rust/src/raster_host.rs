@@ -308,6 +308,10 @@ pub struct FfiRasterHost {
     pub flush_surface_for_presentation: unsafe extern "C" fn(*const PaintingSurface),
     /// Waits until the GPU is done with every work submitted to it.
     pub finish_gpu_work: unsafe extern "C" fn(*mut c_void),
+    /// Frees the GPU resources nothing uses once no GPU work was submitted for a while.
+    pub purge_unused_gpu_resources_once_idle: unsafe extern "C" fn(*mut c_void),
+    /// Drops the images the context made from its image frames, which it makes again when they are next drawn.
+    pub forget_images_of_image_frames: unsafe extern "C" fn(*mut c_void, u64),
     pub log_presented_frame: unsafe extern "C" fn(*mut c_void, u64, IntRect),
     /// Calls `compositor_core_presented_store_released` on a later turn.
     pub release_store_later: unsafe extern "C" fn(*mut c_void, u64, i32),
@@ -380,6 +384,11 @@ pub struct FfiRasterHost {
     /// Arguments: the client and the canvas. Makes what the context drew the content the canvas shows, and answers
     /// whether it could.
     pub present_canvas_2d_context: unsafe extern "C" fn(*mut c_void, u64, CanvasId) -> bool,
+    /// Arguments: the client and the canvas. Answers whether the canvas now shows the surface its context draws into
+    /// and holds no other.
+    pub stop_double_buffering_canvas_2d_context: unsafe extern "C" fn(*mut c_void, u64, CanvasId) -> bool,
+    /// Arguments: the client and the canvas. Answers whether the canvas presents from surfaces of its own again.
+    pub resume_double_buffering_canvas_2d_context: unsafe extern "C" fn(*mut c_void, u64, CanvasId) -> bool,
     /// Arguments: the client and canvases of its contexts. Submits the GPU work drawn into their surfaces.
     pub flush_canvas_2d_contexts: unsafe extern "C" fn(*mut c_void, u64, ak::Span<'_, CanvasId>),
 
@@ -836,6 +845,16 @@ impl RasterHost {
         unsafe { (self.0.hand_off_once_gpu_work_is_scheduled)(self.host(), token) };
     }
 
+    pub fn purge_unused_gpu_resources_once_idle(&self) {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.purge_unused_gpu_resources_once_idle)(self.host()) };
+    }
+
+    pub fn forget_images_of_image_frames(&self, context_id: CompositorContextId) {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.forget_images_of_image_frames)(self.host(), context_id.0) };
+    }
+
     pub fn log_presented_frame(&self, page_id: u64, damage_rect: IntRect) {
         // SAFETY: The host outlives this.
         unsafe { (self.0.log_presented_frame)(self.host(), page_id, damage_rect) };
@@ -1053,6 +1072,16 @@ impl RasterHost {
     pub fn try_present_canvas_2d_context(&self, client: u64, canvas_id: CanvasId) -> bool {
         // SAFETY: The host outlives this.
         unsafe { (self.0.present_canvas_2d_context)(self.host(), client, canvas_id) }
+    }
+
+    pub fn try_stop_double_buffering_canvas_2d_context(&self, client: u64, canvas_id: CanvasId) -> bool {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.stop_double_buffering_canvas_2d_context)(self.host(), client, canvas_id) }
+    }
+
+    pub fn try_resume_double_buffering_canvas_2d_context(&self, client: u64, canvas_id: CanvasId) -> bool {
+        // SAFETY: The host outlives this.
+        unsafe { (self.0.resume_double_buffering_canvas_2d_context)(self.host(), client, canvas_id) }
     }
 
     pub fn flush_canvas_2d_contexts(&self, client: u64, canvas_ids: &[CanvasId]) {

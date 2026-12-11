@@ -7,12 +7,12 @@
 //! What the host writes of a document's paint state, as typed changes its render state applies to the arena: what the
 //! user scrolled, what is selected, and the state of the chrome the host draws.
 
-use super::ffi::{FfiImageMapArea, ScrollDirection};
+use super::ffi::ScrollDirection;
 use super::host::{
     FfiCanvasPaintFacts, FfiFormControlPaintFacts, FfiLayerImagePaintFactsEntry, FfiNavigableContainerPaintFacts,
     FfiReplacedImagePaintFacts, FfiVideoPaintFacts,
 };
-use super::image_map_areas::{AreaCoverage, AreaShape, PublishedImageMapArea};
+use super::image_map_areas::PublishedImageMapArea;
 use super::layer_image_paint_facts::{LayerImagePaintFacts, LayerImagePaintFactsEntry};
 use super::paint_read::GeometryRead;
 use super::paintable_data::{
@@ -36,9 +36,6 @@ use std::sync::Arc;
 pub(crate) enum PaintChange {
     /// What the navigable has scrolled the viewport to.
     SetViewportScrollOffset(CssPixelPoint),
-    /// The page asked for a scroll of the box that the compositor is to run, so the compositor moves the box before
-    /// the box holds another scroll offset here.
-    NoteBoxHasBeenScrolled(super::visual_context::compositor_scroll_table::BoxOfScrollNode),
     /// The selection covers `entries`, between the offsets in its start and end text.
     ApplySelection {
         viewport: NodeSlotId,
@@ -136,9 +133,9 @@ impl PaintChange {
     /// the rows answer before the tree is updated.
     pub(crate) fn row_write(&self) -> crate::render_state::RowWrite {
         match self {
-            Self::NoteVisualContextBoxDirty { .. }
-            | Self::RequestFullVisualContextRebuild(_)
-            | Self::NoteBoxHasBeenScrolled(_) => crate::render_state::RowWrite::None,
+            Self::NoteVisualContextBoxDirty { .. } | Self::RequestFullVisualContextRebuild(_) => {
+                crate::render_state::RowWrite::None
+            }
             _ => crate::render_state::RowWrite::Rows,
         }
     }
@@ -147,13 +144,6 @@ impl PaintChange {
     pub(crate) fn apply(self, arena: &mut LayoutNodeArena) {
         match self {
             Self::SetViewportScrollOffset(offset) => arena.set_viewport_scroll_offset(offset),
-            Self::NoteBoxHasBeenScrolled(box_of_scroll_node) => {
-                arena
-                    .paint_state_mut()
-                    .visual_context
-                    .boxes_that_have_been_scrolled
-                    .insert(box_of_scroll_node);
-            }
             Self::ApplySelection {
                 viewport,
                 entries,
@@ -269,18 +259,6 @@ pub(crate) fn queue(host: &DocumentHost, change: PaintChange) {
 #[unsafe(no_mangle)]
 pub extern "C" fn render_state_set_viewport_scroll_offset(host: &DocumentHost, offset: FfiCssPixelPoint) {
     queue(host, PaintChange::SetViewportScrollOffset(offset.into()));
-}
-
-/// Notes that the page asked for a scroll, which the compositor is to run, of the box of the DOM node
-/// `node_identity`, or of its pseudo-element of the kind `generated_for` unless that is zero.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_note_box_has_been_scrolled(host: &DocumentHost, node_identity: i64, generated_for: u8) {
-    use super::visual_context::compositor_scroll_table::BoxOfScrollNode;
-    let box_of_scroll_node = BoxOfScrollNode {
-        node_identity,
-        generated_for,
-    };
-    queue(host, PaintChange::NoteBoxHasBeenScrolled(box_of_scroll_node));
 }
 
 #[unsafe(no_mangle)]
@@ -585,31 +563,15 @@ pub unsafe extern "C" fn render_state_set_video_paint_facts(
     queue_element_paint_facts(host, element, ReplacedPaintFacts::Video(facts));
 }
 
-/// Publishes the `<area>` elements of the image map the image `node` is associated with, in tree order. Publishing no
-/// area is how an image with no image map is named. The areas index `coords`.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_publish_image_map_areas(
-    host: &DocumentHost,
-    node: NodeSlotId,
-    areas: ak::Span<'_, FfiImageMapArea>,
-    coords: ak::Span<'_, f64>,
-) {
-    let coords = coords.as_slice();
-    let areas = areas
-        .as_slice()
-        .iter()
-        .map(|area| {
-            let start = area.coords_offset as usize;
-            PublishedImageMapArea {
-                style_node: area.style_node,
-                coverage: AreaCoverage::new(
-                    AreaShape::from_raw(area.shape),
-                    &coords[start..start + area.coords_count as usize],
-                ),
-            }
-        })
-        .collect();
-    queue(host, PaintChange::PublishImageMapAreas { node, areas });
+/// Publishes `areas`, the areas of the image map the image `node` is associated with.
+pub(crate) fn publish_image_map_areas(host: &DocumentHost, node: NodeSlotId, areas: Vec<PublishedImageMapArea>) {
+    queue(
+        host,
+        PaintChange::PublishImageMapAreas {
+            node,
+            areas: areas.into_boxed_slice(),
+        },
+    );
 }
 
 /// Notes a style change of `node` for its visual contexts: one that changes their structure, or only their values.

@@ -1074,7 +1074,7 @@ struct StyleNodeTables {
     /// which republishes the resources its style names. No reader holds a borrow across a host call.
     svg_attribute_facts: CowMap<StyleNodeID, super::svg_formatting_context::FfiSvgAttributeFacts>,
     /// The parsed MathML attributes each MathML element published, keyed by its style node.
-    math_attribute_facts: CowMap<StyleNodeID, super::math_formatting_context::FfiMathAttributeFacts>,
+    math_attribute_facts: CowMap<StyleNodeID, super::math_formatting_context::MathAttributeFacts>,
     /// The `points` list each <polyline> and <polygon> published beside its facts.
     svg_points: CowMap<StyleNodeID, std::sync::Arc<[super::svg_formatting_context::FfiFloatPoint]>>,
     /// One entry per addressable character covered by a text positioning element's attribute lists.
@@ -1281,6 +1281,8 @@ pub(crate) struct LayoutNodeArena {
     /// One bit for each row, by slot index: whether such a change is a change of the row itself or of its child
     /// list.
     pub(crate) rows_with_changes_of_their_own: Vec<u64>,
+    /// What the marks tell of the pending layout tree build, kept between the reads that leave the build pending.
+    pub(crate) pending_build_child_lists: super::tree_builder::PendingBuildChildLists,
     /// Whether a layout tree build changed the tree since a layout round last left layout up to date.
     pub(crate) tree_was_built_ahead_of_layout: bool,
     /// The size of the viewport the last layout round that left layout up to date laid the document out in, in raw CSS
@@ -1497,6 +1499,7 @@ impl LayoutNodeArena {
             rows_marked_for_layout_themselves: Vec::new(),
             rows_with_rows_marked_for_layout_inside: Vec::new(),
             rows_with_changes_of_their_own: Vec::new(),
+            pending_build_child_lists: Default::default(),
             tree_was_built_ahead_of_layout: false,
             settled_viewport_size: None,
             pre_order_labels: ForkVec::default(),
@@ -3784,7 +3787,7 @@ impl LayoutNodeArena {
 
     /// The parsed MathML attributes of the element a row is built for. A row built for no MathML element answers
     /// with the default facts, in which every attribute is absent.
-    pub(crate) fn math_attribute_facts(&self, id: NodeSlotId) -> super::math_formatting_context::FfiMathAttributeFacts {
+    pub(crate) fn math_attribute_facts(&self, id: NodeSlotId) -> super::math_formatting_context::MathAttributeFacts {
         self.dom_node_style_node(id)
             .and_then(|style_node| self.style_node_tables.math_attribute_facts.get(&style_node).copied())
             .unwrap_or_default()
@@ -3793,7 +3796,7 @@ impl LayoutNodeArena {
     pub(crate) fn set_style_node_math_attribute_facts(
         &mut self,
         style_node: StyleNodeID,
-        facts: super::math_formatting_context::FfiMathAttributeFacts,
+        facts: super::math_formatting_context::MathAttributeFacts,
     ) {
         self.style_node_tables.math_attribute_facts.insert(style_node, facts);
     }
@@ -6005,6 +6008,34 @@ impl LayoutNodeArena {
             return CaseLanguage::Default;
         };
         self.with_style_store(|engine| CaseLanguage::from_tag(engine.text_language_tag(node)))
+    }
+
+    /// The language of a text or of the content of a box, which selects the OpenType language system its fonts shape
+    /// its text in. An anonymous box has the language of the box it's in.
+    pub(crate) fn shaping_language(&self, id: NodeSlotId) -> libgfx_rust::text_layout::ShapingLanguage {
+        use libgfx_rust::text_layout::ShapingLanguage;
+        if self.data(id).kind.get() == NodeKind::GeneratedTextNode {
+            return self
+                .generated_text_language_tag(id)
+                .as_deref()
+                .map_or_else(ShapingLanguage::default, ShapingLanguage::from_tag);
+        }
+        let mut id = id;
+        loop {
+            if let Some(node) = self.node_style_node(id) {
+                return self.with_style_store(|engine| {
+                    ShapingLanguage::from_tag(if node.text_index().is_some() {
+                        engine.text_line_break_language_tag(node)
+                    } else {
+                        engine.element_language_tag(node)
+                    })
+                });
+            }
+            id = self.data(id).parent.get();
+            if id.is_invalid() {
+                return ShapingLanguage::default();
+            }
+        }
     }
 
     pub(crate) fn set_text_content(&mut self, id: NodeSlotId, content: TextContent) {

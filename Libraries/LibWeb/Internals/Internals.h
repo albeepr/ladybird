@@ -190,6 +190,9 @@ public:
     WebIDL::ExceptionOr<bool> has_cookie_for_url(Utf16String const& url, String const& name, String const& value);
 
     bool set_http_memory_cache_enabled(bool enabled);
+    WebIDL::UnsignedLongLong insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
+    bool remove_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
+    bool remove_css_by_handle(WebIDL::UnsignedLongLong handle);
     bool compiled_script_cache_contains(Utf16String const& url);
     bool set_disk_cache_enabled_for_navigations(bool enabled);
     void simulate_request_server_connection_loss();
@@ -446,8 +449,6 @@ private:
     DOM::AccessibilityChangeTracker m_accessibility_change_tracker;
     HashMap<i64, WebView::AccessibilityNodeData> m_accessibility_tracked_tree;
     String m_last_accessibility_change_size;
-    // The realms that the window has in worlds other than the main one, which evaluateInWorld() made, by world name.
-    HashMap<Utf16String, GC::Ref<GC::Cell>> m_world_realm_execution_contexts;
 };
 
 }

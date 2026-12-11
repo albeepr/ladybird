@@ -1426,6 +1426,7 @@ impl SnapshotBuilder<'_> {
         ExecutableSnapshot {
             frames_read_private_environment_from_function,
             frames_read_variable_environment_from_function,
+            rest_parameter_is_only_forwarded: executable.rest_parameter_is_only_forwarded(),
             bytecode: self.snapshot.add(bytecode),
             bytecode_address: bytecode.as_ptr() as u64,
             layout: FrameLayout {
@@ -1658,8 +1659,7 @@ fn captured_binding_accesses(executable: &Executable, zone: &mut Zone) -> Captur
             }
             match decoded.instruction {
                 Instruction::GetBinding { cache: coordinate, .. }
-                | Instruction::GetInitializedBinding { cache: coordinate, .. }
-                | Instruction::GetCalleeAndThisFromEnvironment { cache: coordinate, .. } => {
+                | Instruction::GetInitializedBinding { cache: coordinate, .. } => {
                     loads.push((coordinate, decoded.pc));
                 }
                 Instruction::SetLexicalBinding { cache: coordinate, .. } => stores.push(coordinate),

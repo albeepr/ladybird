@@ -29,6 +29,8 @@ use crate::bindings::interface::{Interface, Ref, create_dictionary_object, wrap}
 use crate::bindings::promise::WebIdlPromise;
 use crate::bindings::realm_data::wrapper_world_of;
 use crate::bindings::services::{web_bindings_window_proxy_in_world, web_bindings_wrappable_implements_interface};
+use crate::bindings::world::BrandedCallContext;
+use crate::bindings::world::StoredPromise;
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::html::window_proxy::{WINDOW_PROXY_CLASS, ensure_window_proxy_object, window_proxy_object_if_created};
 
@@ -888,13 +890,16 @@ unsafe fn borrowed_or_copied_bytes_of_buffer(buffer: &ArrayBuffer, bytes: Range<
 }
 
 /// A promise converted from a JS value, https://webidl.spec.whatwg.org/#js-promise
+pub(crate) fn to_promise(vm: &Vm, value: Value) -> ThrowCompletionOr<WebIdlPromise> {
+    to_promise_in_realm(vm, vm.current_realm().expect("a conversion runs in a realm"), value)
+}
+
+/// The same with the %Promise% of the realm instead of that of the current realm.
 #[allow(
     clippy::unnecessary_wraps,
     reason = "the bindings convert every argument with a conversion that can throw"
 )]
-pub(crate) fn to_promise(vm: &Vm, value: Value) -> ThrowCompletionOr<WebIdlPromise> {
-    let realm = vm.current_realm().expect("a conversion runs in a realm");
-
+pub(crate) fn to_promise_in_realm(vm: &Vm, realm: Gc<Realm>, value: Value) -> ThrowCompletionOr<WebIdlPromise> {
     // INTEROP: Web IDL resolves a new promise with V. If V is already rejected, it takes two microtasks to
     //          propagate the rejection. The first calls V.then() and the second rejects the new promise.
     //          Navigation API ordering tests depend on observing the rejection without those two microtasks.
@@ -1254,24 +1259,24 @@ pub(crate) fn dictionary_member(
 
 /// An IDL value converted to a JS value, https://webidl.spec.whatwg.org/#js-type-mapping
 pub(crate) trait ToJs {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value>;
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value>;
 }
 
 impl ToJs for () {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::UNDEFINED)
     }
 }
 
 impl ToJs for bool {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_bool(self))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-any
 impl ToJs for Value {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(self)
     }
 }
@@ -1279,56 +1284,71 @@ impl ToJs for Value {
 /// An object converted to a JS value: https://webidl.spec.whatwg.org/#js-object, and what an implementation returns
 /// for a promise type, https://webidl.spec.whatwg.org/#js-promise, which is the promise object.
 impl ToJs for Gc<Object> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(self))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-promise
+///
+/// NB: A promise of another wrapper world than that of the call, as one that an object created in the realm of its own
+///     world, is the promise of the realm of the call that mirrors it, which leaves what script of the promise's own
+///     world observes of it alone, see crate::bindings::world::StoredPromise.
 impl ToJs for WebIdlPromise {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
-        Ok(Value::from_object(self.promise()))
+    #[inline(always)]
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        let promise = self.promise();
+        if promise.shape().realm() == cx.realm() {
+            return Ok(Value::from_object(promise));
+        }
+        Ok(promise_of_another_realm_to_js(cx, self))
     }
+}
+
+#[cold]
+#[inline(never)]
+fn promise_of_another_realm_to_js(cx: &CallContext, promise: WebIdlPromise) -> Value {
+    Value::from_object(cx.with_brand(|cx| StoredPromise::from(promise).load(cx).raw()))
 }
 
 /// https://webidl.spec.whatwg.org/#js-octet
 impl ToJs for u8 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_i32(i32::from(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-short
 impl ToJs for i16 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_i32(i32::from(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-unsigned-short
 impl ToJs for u16 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_i32(i32::from(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-long
 impl ToJs for i32 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_i32(self))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-unsigned-long
 impl ToJs for u32 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_f64(f64::from(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-long-long
 impl ToJs for i64 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         #[allow(clippy::cast_precision_loss, reason = "the spec converts to the closest double")]
         Ok(Value::from_f64(self as f64))
     }
@@ -1336,7 +1356,7 @@ impl ToJs for i64 {
 
 /// https://webidl.spec.whatwg.org/#js-unsigned-long-long
 impl ToJs for u64 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         #[allow(clippy::cast_precision_loss, reason = "the spec converts to the closest double")]
         Ok(Value::from_f64(self as f64))
     }
@@ -1344,34 +1364,34 @@ impl ToJs for u64 {
 
 /// https://webidl.spec.whatwg.org/#js-float
 impl ToJs for f32 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_f64(f64::from(self)))
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-unrestricted-double
 impl ToJs for f64 {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_f64(self))
     }
 }
 
 /// A callback function converted to a JS value, https://webidl.spec.whatwg.org/#js-callback-function
 impl ToJs for Gc<FunctionObject> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(self))
     }
 }
 
 impl ToJs for Utf16String {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_string(PrimitiveString::create(cx.vm(), self)))
     }
 }
 
 /// An interned string, converted through the VM's cache of JS strings for interned strings.
 impl ToJs for Utf16FlyString {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_string(PrimitiveString::create_from_fly_string(
             cx.vm(),
             &self,
@@ -1380,14 +1400,14 @@ impl ToJs for Utf16FlyString {
 }
 
 impl ToJs for UsvString {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         self.into_utf16_string().to_js(cx)
     }
 }
 
 /// https://webidl.spec.whatwg.org/#js-ByteString
 impl ToJs for ByteString {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         // The result of converting an IDL ByteString value to a JavaScript value is a String value whose length is the
         // length of the ByteString, and the value of each element of which is the value of the corresponding element
         // of the ByteString.
@@ -1401,13 +1421,13 @@ impl ToJs for ByteString {
 }
 
 impl ToJs for Gc<TypedArrayBase> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(self))
     }
 }
 
 impl ToJs for ArrayBufferView {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(match self {
             Self::DataView(view) => Value::from_object(view),
             Self::TypedArray(array) => Value::from_object(array),
@@ -1416,14 +1436,14 @@ impl ToJs for ArrayBufferView {
 }
 
 impl ToJs for Gc<ArrayBuffer> {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(self))
     }
 }
 
 /// An object of an interface converted to a JS value, https://webidl.spec.whatwg.org/#js-interface
 impl<T: Interface> ToJs for Ref<T> {
-    fn to_js(self, cx: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(wrap(cx, self)))
     }
 }
@@ -1594,7 +1614,7 @@ pub(crate) fn window_proxy_to_js(cx: &CallContext, window_proxy: CppInterface) -
 
 /// https://webidl.spec.whatwg.org/#js-interface
 impl ToJs for CppInterface {
-    fn to_js(self, _: &CallContext) -> ThrowCompletionOr<Value> {
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         Ok(Value::from_object(self.0))
     }
 }

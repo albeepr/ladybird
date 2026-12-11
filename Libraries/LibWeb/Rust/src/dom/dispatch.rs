@@ -100,6 +100,8 @@ pub struct EventHooks {
         invocation_target_in_shadow_tree: bool,
         legacy_output_did_listeners_throw: &mut bool,
     ),
+    /// See [`listener_is_of_world_of_event`].
+    pub listener_is_of_world_of_event: unsafe extern "C" fn(event: RawEventRef, listener: RawEventListenerRef) -> bool,
     /// See [`event_listener_list_changed`].
     pub event_listener_list_changed:
         unsafe extern "C" fn(target: RawEventTargetRef, listener: RawEventListenerRef, added: bool),
@@ -116,12 +118,8 @@ pub struct EventHooks {
     pub set_touch_target_list: unsafe extern "C" fn(event: RawEventRef, touch_targets: ak::Span<'_, EventTargetMember>),
     /// See [`set_target_of_coalesced_events`].
     pub set_target_of_coalesced_events: unsafe extern "C" fn(event: RawEventRef),
-    /// See [`run_legacy_pre_activation_behavior`].
-    pub run_legacy_pre_activation_behavior: unsafe extern "C" fn(activation_target: RawEventTargetRef),
     /// See [`run_activation_behavior`].
     pub run_activation_behavior: unsafe extern "C" fn(event: RawEventRef, activation_target: RawEventTargetRef),
-    /// See [`run_legacy_canceled_activation_behavior`].
-    pub run_legacy_canceled_activation_behavior: unsafe extern "C" fn(activation_target: RawEventTargetRef),
 }
 
 /// The registered table, which C++ sets once, before any event exists, and never changes after that.
@@ -173,6 +171,19 @@ fn run_listener(
             legacy_output_did_listeners_throw,
         );
     }
+}
+
+/// Whether the callback of `listener` is of the wrapper world of `event`, which is for one world, which C++ tells as only
+/// the Rust bindings know the world of the event and of the callback.
+///
+/// Runs no script.
+fn listener_is_of_world_of_event(
+    main_thread: &mut MainThread<'_>,
+    event: EventRef,
+    listener: EventListenerRef,
+) -> bool {
+    // SAFETY: The callback is called on the main thread with a live event, and a listener a clone of a list keeps alive.
+    unsafe { (hooks(main_thread).listener_is_of_world_of_event)(event, listener) }
 }
 
 /// The steps that follow from adding `listener` to `target`'s event listener list, if `added`, or from removing it,
@@ -248,8 +259,8 @@ fn set_target_of_coalesced_events(main_thread: &mut MainThread<'_>, event: Event
 }
 
 /// An activation target of an event, with the activation behavior that Rust has for its class, if any, which the
-/// dispatch runs without asking C++ of the target's activation behavior: an element of such a class has no
-/// legacy-pre-activation or legacy-canceled-activation behavior.
+/// dispatch runs without asking C++ of the target's activation behavior: an element of such a class has the
+/// legacy-pre-activation and legacy-canceled-activation behaviors that Rust has for its class, if any.
 #[derive(Clone, Copy)]
 struct ActivationTarget {
     target: EventTargetRef,
@@ -298,6 +309,16 @@ fn run_legacy_pre_activation_behavior(
     activation_event_target: EventTargetRef,
 ) -> bool {
     if activation_target.rust_activation_behavior.is_some() {
+        if let Some((legacy_pre_activation_behavior, _)) =
+            element_steps::legacy_activation_behaviors(activation_target.target.class_id())
+        {
+            let node = activation_target
+                .target
+                .as_node()
+                .expect("only a node has activation behavior in Rust");
+            legacy_pre_activation_behavior(main_thread, node);
+            return false;
+        }
         // NB: Keep the original interactive ancestry if listeners remove or reparent the clicked node.
         let Some(label) = activation_target
             .target
@@ -308,8 +329,7 @@ fn run_legacy_pre_activation_behavior(
         };
         return label::is_interactive_descendant_event_target(main_thread, label, activation_event_target.as_node());
     }
-    // SAFETY: The callback is called on the main thread with a live target.
-    unsafe { (hooks(main_thread).run_legacy_pre_activation_behavior)(activation_target.target) };
+    // NB: No class with activation behavior in C++ has a legacy-pre-activation behavior.
     false
 }
 
@@ -435,11 +455,17 @@ fn run_activation_behavior(
 ///
 /// Can run script, allocate and change the tree.
 fn run_legacy_canceled_activation_behavior(main_thread: &mut MainThread<'_>, activation_target: ActivationTarget) {
-    if activation_target.rust_activation_behavior.is_some() {
-        return;
+    if activation_target.rust_activation_behavior.is_some()
+        && let Some((_, legacy_canceled_activation_behavior)) =
+            element_steps::legacy_activation_behaviors(activation_target.target.class_id())
+    {
+        let node = activation_target
+            .target
+            .as_node()
+            .expect("only a node has activation behavior in Rust");
+        legacy_canceled_activation_behavior(main_thread, node);
     }
-    // SAFETY: The callback is called on the main thread with a live target.
-    unsafe { (hooks(main_thread).run_legacy_canceled_activation_behavior)(activation_target.target) }
+    // NB: No class with activation behavior in C++ has a legacy-canceled-activation behavior.
 }
 
 /// What dispatch reads of the event that does not change while its path is built.
@@ -1189,6 +1215,14 @@ fn inner_invoke(
 
         // 1. If event's type attribute value is not listener's type, then continue.
         if fields.type_raw() != event_type {
+            return ControlFlow::Continue(());
+        }
+
+        // NB: An event that reports an exception or a promise rejection of script of one wrapper world is not
+        //     dispatched to the listeners of any other world, so that script of a world never sees what script of
+        //     another world threw or rejected with. Such a listener is skipped as one of another type would be, before
+        //     anything of invoking it happens, such as removing a listener whose once is true.
+        if event.core().is_for_one_world() && !listener_is_of_world_of_event(main_thread, event, listener) {
             return ControlFlow::Continue(());
         }
 

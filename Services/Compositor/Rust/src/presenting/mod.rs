@@ -58,6 +58,13 @@ const TIME_HIDDEN_BEFORE_RETIRING_STORES: Duration = Duration::from_milliseconds
 // A store that is still rendered into, shown or read when the hidden context retires its stores is retired this much
 // later.
 const HIDDEN_STORE_RETIREMENT_RETRY_DELAY: Duration = Duration::from_milliseconds(3000);
+// A tab left in the background for this long is unlikely to be the one the user comes back to next, so its context gives
+// up the store that holds its latest frame too. Until the frame it presents once it is shown again, whoever shows the
+// tab shows the background color of its page.
+const TIME_HIDDEN_BEFORE_RETIRING_LAST_STORE: Duration = Duration::from_milliseconds(5 * 60 * 1000);
+// The tiles go when the stores do. The store that is kept shows the latest frame while the tab that is shown again
+// rasters its tiles anew, which takes a few milliseconds.
+const TIME_HIDDEN_BEFORE_DROPPING_TILES: Duration = TIME_HIDDEN_BEFORE_RETIRING_STORES;
 
 pub trait NestedContexts: CompositedContexts {
     fn frame_generation_of(&self, child_context_id: CompositorContextId) -> Option<u64>;
@@ -668,8 +675,66 @@ impl ContextPresenting {
         );
     }
 
+    pub fn schedule_hidden_last_store_retirement(&self, context_id: CompositorContextId, host: &Host) {
+        host.set_timer(
+            context_id,
+            ContextTimer::HiddenLastStoreRetirement,
+            TIME_HIDDEN_BEFORE_RETIRING_LAST_STORE,
+        );
+    }
+
+    pub fn retry_hidden_last_store_retirement(&self, context_id: CompositorContextId, host: &Host) {
+        host.set_timer(
+            context_id,
+            ContextTimer::HiddenLastStoreRetirement,
+            HIDDEN_STORE_RETIREMENT_RETRY_DELAY,
+        );
+    }
+
+    /// Retires every store, the one that holds the latest frame too, and answers false while one is rendered into.
+    /// Stores that the window server shows from a remote layer stay, as it goes on showing the latest one there.
+    pub fn retire_every_store_of_hidden_context(
+        &mut self,
+        raster: &RasterHost,
+        context_id: CompositorContextId,
+        publishing_presentation: Option<u64>,
+    ) -> bool {
+        if self.backing_stores.publication() == StorePublication::ShownInRemoteLayer {
+            return true;
+        }
+        let Some(retired_bitmap_ids) = self.backing_stores.retire_every_store() else {
+            return false;
+        };
+        Self::report_retired_stores(raster, context_id, publishing_presentation, &retired_bitmap_ids);
+        true
+    }
+
     pub fn stores_are_retired_while_hidden(&self) -> bool {
         self.stores_are_retired_while_hidden
+    }
+
+    pub fn schedule_hidden_tile_drop(&self, context_id: CompositorContextId, host: &Host) {
+        host.set_timer(
+            context_id,
+            ContextTimer::HiddenTileDrop,
+            TIME_HIDDEN_BEFORE_DROPPING_TILES,
+        );
+    }
+
+    /// Whether the window server shows layers of the latest frame by itself, which it shows from the surfaces of their
+    /// tiles.
+    pub fn window_server_shows_layers_of_latest_frame(&self) -> bool {
+        !self.sublayers_of_latest_frame.is_empty()
+            || self
+                .painted_frame
+                .as_ref()
+                .is_some_and(|painted_frame| painted_frame.layers.shown_by_window_server())
+    }
+
+    /// Drops the tiles, and the surface the parent draws a nested context from, which the next frame rasters again.
+    pub fn drop_tiles_while_hidden(&mut self) {
+        self.layers.tiles = Default::default();
+        self.surface_drawn_by_parent = None;
     }
 
     pub fn start_retiring_stores_while_hidden(&mut self) {
@@ -837,14 +902,27 @@ impl ContextPresenting {
             && !self.pending_stack.is_ready()
     }
 
-    pub(crate) fn layer_plan_viewport(&self) -> Option<IntRect> {
-        (self.raster_transform() == FloatMatrix4x4::identity()).then(|| self.raster_rect())
+    pub(crate) fn layer_plan_viewport(&self) -> IntRect {
+        rect_of_size(self.viewport_size)
+    }
+
+    /// How the frames place the viewport in their pixels: the scale and the phase a parent draws a nested context at,
+    /// and the part of a viewport too large to raster whole that the surface the parent draws holds.
+    pub(crate) fn viewport_to_frame(&self) -> AffineTransform {
+        AffineTransform::new(
+            self.raster_scale.width,
+            0.0,
+            0.0,
+            self.raster_scale.height,
+            self.raster_translation.x,
+            self.raster_translation.y,
+        )
     }
 
     pub(crate) fn request_layer_plan(
         &mut self,
         scene: &mut ContextScene,
-        viewport: Option<IntRect>,
+        viewport: IntRect,
         offsets: &[FloatPoint],
         submit: &dyn Fn(StackPreparationTask),
     ) {
@@ -854,21 +932,18 @@ impl ContextPresenting {
         }
     }
 
+    /// The plan of layers frames draw within `viewport`, or none while the scene has no list.
     pub(crate) fn layer_plan_for_frame(
         &mut self,
         scene: &mut ContextScene,
-        viewport: Option<IntRect>,
+        viewport: IntRect,
         offsets: &[FloatPoint],
         request: LayerPlanRequest<'_>,
-    ) -> LayerPlanForFrame {
-        let wanted = viewport.and_then(|viewport| scene.wanted_layer_plan(viewport, offsets));
+    ) -> Option<LayerPlanForFrame> {
+        let wanted = scene.wanted_layer_plan(viewport, offsets);
         let planning_is_pending = self.pending_stack.plan.as_ref().is_some_and(|plan| !plan.is_ready());
         if planning_is_pending && !matches!(request, LayerPlanRequest::PaintByParent) {
-            return if wanted.is_some() {
-                LayerPlanForFrame::Pending
-            } else {
-                LayerPlanForFrame::NotDrawnAsPlanned
-            };
+            return wanted.map(|_| LayerPlanForFrame::Pending);
         }
 
         // If a parent has to paint before the job is done, leave its slot in place until the work finishes.
@@ -877,9 +952,7 @@ impl ContextPresenting {
         } else {
             self.pending_stack.plan.take()
         };
-        let Some((list, wanted)) = wanted else {
-            return LayerPlanForFrame::NotDrawnAsPlanned;
-        };
+        let (list, wanted) = wanted?;
         let had_result = completed.is_some();
         let reuse = || scene.reuse_layer_plan(&list, &wanted);
         let adopt = || {
@@ -902,11 +975,11 @@ impl ContextPresenting {
                 let (pending, task) = PendingLayerPlan::new(list, wanted);
                 self.pending_stack.plan = Some(pending);
                 submit(task);
-                return LayerPlanForFrame::Pending;
+                return Some(LayerPlanForFrame::Pending);
             }
         };
         scene.hold_layer_plan(list, plan.clone());
-        LayerPlanForFrame::Held(plan)
+        Some(LayerPlanForFrame::Held(plan))
     }
 
     pub fn stop_presenting_to_client(&mut self) {
@@ -953,17 +1026,12 @@ impl ContextPresenting {
         {
             return Err("tree");
         }
-        let plan = self
-            .layers
-            .live_layer_plan(painted, inputs.raster_scale, self.raster_transform())?;
+        let plan = self.layers.live_layer_plan(painted, inputs.raster_scale)?;
         let scroll_offsets = inputs.presented_scroll_state_snapshot.device_offsets();
-        if plan.as_ref().is_some_and(|plan| {
-            !plan.inputs.reads_same_offsets(scroll_offsets)
-                || !inputs
-                    .visual_context_tree
-                    .compositor_scroll_table()
-                    .only_scrollers_are_scrolled_among(scroll_offsets)
-        }) {
+        if plan
+            .as_ref()
+            .is_some_and(|plan| !plan.inputs.reads_same_offsets(scroll_offsets))
+        {
             return Err("plan-scroll-offsets");
         }
         Ok((painted.display_list.clone(), plan))
@@ -1060,10 +1128,6 @@ impl ContextPresenting {
         rect_of_size(self.raster_size())
     }
 
-    fn raster_transform(&self) -> FloatMatrix4x4 {
-        raster_transform_of(self.raster_scale, self.raster_translation)
-    }
-
     fn raster_rect_of(&self, rect: IntRect) -> IntRect {
         if rect.is_empty() {
             return IntRect::default();
@@ -1148,8 +1212,9 @@ impl ContextPresenting {
                     .live_frame_for(pending_frame, &frame_inputs)
                     .and_then(|(list, plan)| {
                         display_list = list;
-                        frame_inputs.layer_plan =
-                            plan.map_or(LayerPlanForFrame::NotDrawnAsPlanned, LayerPlanForFrame::Held);
+                        if let Some(plan) = plan {
+                            frame_inputs.layer_plan = LayerPlanForFrame::Held(plan);
+                        }
                         self.damage_for_present_frame(
                             env,
                             &pending_frame,
@@ -1605,17 +1670,6 @@ impl ContextPresenting {
     /// What the compositor layers window is to be told of the frame painted last, if anything.
     pub fn take_description_of_layers_to_publish(&mut self, now: MonotonicTime) -> Option<CompositorLayersDescription> {
         self.layer_overlay.overlay_mut()?.take_description_to_publish(now)
-    }
-}
-
-fn raster_transform_of(scale: FloatSize, translation: FloatPoint) -> FloatMatrix4x4 {
-    FloatMatrix4x4 {
-        elements: [
-            [scale.width, 0.0, 0.0, translation.x],
-            [0.0, scale.height, 0.0, translation.y],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ],
     }
 }
 

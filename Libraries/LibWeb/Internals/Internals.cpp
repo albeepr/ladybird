@@ -65,17 +65,14 @@
 #include <LibWeb/DOM/Text.h>
 #include <LibWeb/DOMURL/DOMURL.h>
 #include <LibWeb/Dump.h>
-#include <LibWeb/Editing/SpellingMarkers.h>
-#include <LibWeb/Editing/WritingSuggestionController.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Geolocation/Geolocation.h>
 #include <LibWeb/Geometry/DOMPointReadOnly.h>
 #include <LibWeb/Geometry/DOMRect.h>
-#include <LibWeb/HTML/AnimatedBitmapDecodedImageData.h>
 #include <LibWeb/HTML/AutoplaySettings.h>
-#include <LibWeb/HTML/BitmapDecodedImageData.h>
 #include <LibWeb/HTML/BrowsingContext.h>
+#include <LibWeb/HTML/DecodedImageData.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventLoop/TaskQueue.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
@@ -91,13 +88,14 @@
 #include <LibWeb/HTML/MessagePort.h>
 #include <LibWeb/HTML/Navigable.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
+#include <LibWeb/HTML/Scripting/Agent.h>
+#include <LibWeb/HTML/Scripting/ClassicScript.h>
 #include <LibWeb/HTML/Scripting/ConsoleInputCompletion.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Scripting/ScriptCompilation.h>
 #include <LibWeb/HTML/Scripting/TemporaryExecutionContext.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/SharedResourceRequest.h>
-#include <LibWeb/HTML/TextDirectiveGenerator.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WindowProxy.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
@@ -145,6 +143,8 @@
 #include <LibWebCommon/WebView/Debugger.h>
 
 namespace Web::Internals {
+
+extern "C" bool web_rust_decoded_image_data_animated_facts_for_testing(HTML::DecodedImageData const*, DOM::RustFFI::AnimatedImageFactsForTesting*);
 
 static u16 s_echo_server_port { 0 };
 static u16 s_https_echo_server_port { 0 };
@@ -198,18 +198,12 @@ void Internals::visit_edges(GC::Cell::Visitor& visitor)
     Base::visit_edges(visitor);
     visitor.visit(m_gamepads);
     visitor.visit(m_devtools_objects);
-    visitor.visit(m_world_realm_execution_contexts);
 }
 
 GC::Ref<GC::Cell> Internals::world_realm_execution_context(Utf16String const& world_name)
 {
-    if (auto it = m_world_realm_execution_contexts.find(world_name); it != m_world_realm_execution_contexts.end())
-        return it->value;
-
-    auto wrapper_world = heap().allocate<Bindings::WrapperWorld>(Bindings::WrapperWorld::Type::Extension);
-    auto execution_context = Bindings::create_a_realm_of_wrapper_world_for_window(window(), wrapper_world);
-    m_world_realm_execution_contexts.set(world_name, execution_context);
-    return execution_context;
+    auto& wrapper_world = HTML::relevant_agent(window()).extension_world(world_name);
+    return Bindings::realm_execution_context_of_wrapper_world_for_window(window(), wrapper_world);
 }
 
 void Internals::signal_test_is_done(Utf16String const& text)
@@ -462,12 +456,12 @@ static void collect_garbage_from_the_outermost_event_loop_turn(MoveCells move_ce
 
 WebIDL::UnsignedLongLong Internals::discard_decoded_image_frames()
 {
-    return HTML::BitmapDecodedImageData::discard_all_discardable_frames();
+    return DOM::RustFFI::rust_bitmap_images_discard_all_discardable_frames();
 }
 
 void Internals::set_delay_before_decoding_images_smaller(WebIDL::UnsignedLong milliseconds)
 {
-    HTML::BitmapDecodedImageData::set_delay_before_decoding_smaller_for_testing(AK::Duration::from_milliseconds(milliseconds));
+    DOM::RustFFI::rust_bitmap_images_set_delay_before_decoding_smaller_for_testing(true, milliseconds);
 }
 
 String Internals::decoded_image_frame_size(DOM::Element& element)
@@ -504,7 +498,7 @@ bool Internals::has_pending_image_loads() const
             return true;
     }
     // An image that its draws have decoded again at another size is shown at that size once the decode lands.
-    return HTML::BitmapDecodedImageData::has_decodes_at_other_sizes_in_flight();
+    return DOM::RustFFI::rust_bitmap_images_have_decodes_at_other_sizes_in_flight();
 }
 
 void Internals::set_font_display_time(CSS::FontFace& font_face, u32 milliseconds)
@@ -1253,7 +1247,7 @@ Optional<Utf16String> Internals::generate_text_fragment_url(DOM::Range& range, U
     auto url = DOMURL::parse(current_url.utf16_view());
     if (!url.has_value())
         return {};
-    auto generated_url = HTML::generate_text_fragment_url(window().associated_document(), range, *url);
+    auto generated_url = window().associated_document().generate_text_fragment_url(range, *url);
     if (!generated_url.has_value())
         return {};
     return Utf16String::from_utf8(generated_url->serialize());
@@ -1450,6 +1444,26 @@ bool Internals::set_http_memory_cache_enabled(bool enabled)
     auto was_enabled = Web::Fetch::Fetching::http_memory_cache_enabled();
     Web::Fetch::Fetching::set_http_memory_cache_enabled(enabled);
     return was_enabled;
+}
+
+static CSS::CascadeOrigin cascade_origin_from_internals(Bindings::InternalsCSSOrigin origin)
+{
+    return origin == Bindings::InternalsCSSOrigin::User ? CSS::CascadeOrigin::User : CSS::CascadeOrigin::Author;
+}
+
+WebIDL::UnsignedLongLong Internals::insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin origin)
+{
+    return window().associated_document().style_scope().add_injected_style_sheet(css, cascade_origin_from_internals(origin));
+}
+
+bool Internals::remove_css(Utf16String const& css, Bindings::InternalsCSSOrigin origin)
+{
+    return window().associated_document().style_scope().remove_injected_style_sheets(css, cascade_origin_from_internals(origin));
+}
+
+bool Internals::remove_css_by_handle(WebIDL::UnsignedLongLong handle)
+{
+    return window().associated_document().style_scope().remove_injected_style_sheet(handle);
 }
 
 bool Internals::compiled_script_cache_contains(Utf16String const& url)
@@ -3380,6 +3394,9 @@ JsonObject Internals::compare_layout_tree_with_full_rebuild()
     auto snapshot_layout_tree = [&]() {
         Layout::ForcedReadScope read { document };
         document.update_layout(DOM::UpdateLayoutReason::Debugging);
+        // NB: The dump goes into the documents that this one hosts, and reads their layout trees too.
+        if (auto navigable = document.navigable())
+            navigable->update_layout_of_hosted_inclusive_descendant_documents(DOM::UpdateLayoutReason::Debugging);
         VERIFY(document.layout_node(read));
 
         StringBuilder builder;
@@ -3979,22 +3996,23 @@ WebIDL::ExceptionOr<JsonObject> Internals::image_animation_state_for_url(Utf16St
     if (!image_data)
         return WebIDL::SimpleException { .type = WebIDL::SimpleExceptionType::TypeError, .message = Utf16String::formatted("URL's shared resource request doesn't have any associated image data: '{}'", url_utf8) };
 
-    auto const* animated_bitmap_data = as_if<HTML::AnimatedBitmapDecodedImageData>(*image_data);
-
-    if (!animated_bitmap_data)
+    DOM::RustFFI::AnimatedImageFactsForTesting facts {};
+    if (!web_rust_decoded_image_data_animated_facts_for_testing(image_data.ptr(), &facts))
         return WebIDL::SimpleException { .type = WebIDL::SimpleExceptionType::TypeError, .message = Utf16String::formatted("URL's associated image is not an animated bitmap: '{}'", url_utf8) };
 
     JsonObject object;
 
-    auto state = animated_bitmap_data->state_for_testing();
+    Compositor::AnimatedImageState state;
+    if (auto const* compositor_host = static_cast<WeakPtr<Compositor::CompositorHost> const*>(facts.compositor_host); compositor_host && *compositor_host)
+        state = (*compositor_host)->animated_image_state_for_testing(facts.frame_id);
     object.set("isAnimating"sv, state.is_animating);
-    object.set("sessionID"sv, static_cast<double>(animated_bitmap_data->m_session_id));
+    object.set("sessionID"sv, static_cast<double>(facts.session_id));
     object.set("frameIndex"sv, state.frame_index);
     object.set("shownFrameIndex"sv, state.shown_frame_index);
-    object.set("frameCount"sv, animated_bitmap_data->m_frame_count);
+    object.set("frameCount"sv, facts.frame_count);
     object.set("loopsCompleted"sv, state.loops_completed);
-    object.set("loopCount"sv, animated_bitmap_data->m_loop_count);
-    object.set("clientCount"sv, image_data->m_clients.size());
+    object.set("loopCount"sv, facts.loop_count);
+    object.set("clientCount"sv, facts.client_count);
 
     return object;
 }
@@ -4126,7 +4144,7 @@ WebIDL::ExceptionOr<void> Internals::add_spelling_error_for_testing(GC::Ref<DOM:
     auto text = spelling_test_text_node(node);
     if (!text || start >= end || end > text->length_in_utf16_code_units())
         return WebIDL::IndexSizeError::create("No text to flag in that range"_utf16);
-    text->document().spelling_markers().add(*text, start, end);
+    DOM::RustFFI::rust_editing_add_spelling_marker_for_testing(text.ptr(), start, end);
     return {};
 }
 
@@ -4135,13 +4153,7 @@ Utf16String Internals::spelling_error_ranges(GC::Ref<DOM::Node> node)
     auto text = spelling_test_text_node(node);
     if (!text)
         return {};
-    StringBuilder builder;
-    for (auto const& marker : text->document().spelling_markers().markers_for(*text)) {
-        if (!builder.is_empty())
-            builder.append(' ');
-        builder.appendff("{}-{}", marker.start, marker.end);
-    }
-    return Utf16String::from_utf8(builder.string_view());
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_editing_spelling_marker_ranges_for_testing(text.ptr()));
 }
 
 GC::Ref<WebIDL::Promise> Internals::check_spelling_for_testing(Utf16String const& text)
@@ -4220,8 +4232,8 @@ Utf16String Internals::writing_suggestion()
         if (!local_navigable || !local_navigable->active_document())
             continue;
         auto document = local_navigable->active_document();
-        if (auto* controller = document->writing_suggestion_controller_if_exists(); controller && controller->showing().has_value())
-            return controller->showing()->remainder;
+        if (size_t remainder = 0; DOM::RustFFI::rust_editing_showing_writing_suggestion(document.ptr(), &remainder))
+            return Utf16String::adopt_raw(remainder);
     }
     return "(none)"_utf16;
 }
@@ -4366,6 +4378,7 @@ void web_internals_set_devtools_objects(Internals&, GC::ForeignCell&);
 FlatPtr web_internals_json_text(void* context, WebDriver::JSONCloneSteps);
 FlatPtr web_internals_devtools_properties_text(void* context, DevToolsPropertiesSteps, bool with_prototype);
 GC::Cell* web_internals_world_realm_execution_context(Internals&, FlatPtr world_name);
+GC::Cell* web_internals_create_world_script(HTML::EnvironmentSettingsObject&, GC::Cell& world_realm, FlatPtr source);
 bool web_internals_has_pending_activity(Bindings::Wrappable&, DOM::Document*, Bindings::Wrappable& relevant_global);
 HTML::Window* web_internals_window_of(HTML::WindowProxy*, Bindings::Wrappable*);
 bool web_internals_window_has_destroyed_document(Bindings::Wrappable&);
@@ -4376,6 +4389,13 @@ size_t web_internals_active_timer_ids(Internals&, HTML::Window&, i32* ids, size_
 GC::Cell* web_internals_world_realm_execution_context(Internals& internals, FlatPtr world_name)
 {
     return internals.world_realm_execution_context(Utf16String::from_raw(world_name)).ptr();
+}
+
+// A classic script of the source, which the caller gives up, of the realm that the global object of the settings object
+// has in a wrapper world other than the main one, as the content script of an extension is.
+GC::Cell* web_internals_create_world_script(HTML::EnvironmentSettingsObject& settings, GC::Cell& world_realm, FlatPtr source)
+{
+    return HTML::ClassicScript::create({}, Utf16String::adopt_raw(source), settings, settings.api_base_url(), 1, HTML::ClassicScript::MutedErrors::No, HTML::ScriptRegistry::IsInlineSource::No, world_realm).ptr();
 }
 
 bool web_internals_has_pending_activity(Bindings::Wrappable& wrappable, DOM::Document* document, Bindings::Wrappable& relevant_global)

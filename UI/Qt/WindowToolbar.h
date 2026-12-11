@@ -12,10 +12,13 @@
 #include <LibWebView/Forward.h>
 #include <LibWebView/Settings.h>
 #include <UI/Qt/Menu.h>
+#include <UI/Qt/Popover.h>
 #include <UI/Qt/RemoteDownloads.h>
 
+#include <QMargins>
 #include <QPointer>
 #include <QRect>
+#include <QString>
 #include <QWidget>
 
 class QAction;
@@ -31,7 +34,6 @@ class FeedbackButton;
 class FeedbackPopover;
 class LocationEdit;
 class PerformanceMonitorWidget;
-class Popover;
 class ReloadButton;
 class FieldPanel;
 class Tab;
@@ -105,7 +107,13 @@ public:
     // Lockedemus: toolbar.
     void update_lockedemus_buttons();
 
+    void set_update_button_label(Optional<QString> const&);
+    void show_update_popover(QString const& title, QString const& text, Optional<MessagePopover::Action> link, Optional<MessagePopover::Action> dismiss, MessagePopover::Action accept);
+    void show_update_check_result_popover(QString const& title, QString const& text, Optional<MessagePopover::Action> dismiss);
+
 private:
+    void update_update_button_corner();
+    void open_update_popover(QWidget& anchor, QString const& title, QString const& text, Optional<MessagePopover::Action> link, Optional<MessagePopover::Action> dismiss, MessagePopover::Action accept);
     virtual bool event(QEvent*) override;
     virtual bool eventFilter(QObject*, QEvent*) override;
 
@@ -126,7 +134,7 @@ private:
     void position_downloads_popover();
     void show_feedback_popover();
     void fit_feedback_popover();
-    void move_popover_to_button(Popover&, QWidget& button);
+    void move_popover_to_button(Popover&, QWidget& button, Optional<QRect> button_rect = {});
     void size_navigation_buttons(QSize, int spacing);
     void lay_out_as_row();
     void lay_out_in_sidebar();
@@ -195,6 +203,10 @@ private:
 
     FeedbackButton* m_feedback_button { nullptr };
     QPointer<FeedbackPopover> m_feedback_popover;
+
+    QPushButton* m_update_button { nullptr };
+    QMargins m_update_button_margins;
+    QPointer<MessagePopover> m_update_popover;
 
     bool m_is_updating_chrome_style { false };
 };

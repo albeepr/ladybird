@@ -27,6 +27,8 @@ use crate::bindings::promise::{
     get_promise_for_wait_for_all, mark_promise_as_handled, promise_from_abi, promise_object, promise_realm,
     react_to_promise, reject_promise, resolve_promise, upon_fulfillment, wait_for_all_with_cpp_steps,
 };
+use crate::bindings::world::BrandedCallContext;
+use crate::bindings::world::with_call_context;
 use crate::bindings::wrapper::wrap_rust_interface_object;
 use crate::bindings::{CallContext, WebIdlResult};
 
@@ -96,7 +98,7 @@ pub extern "C" fn web_webidl_create_promise_rejected_with_dom_exception(
     let vm = Vm::of_this_thread();
     let realm = realm_of_settings(settings);
     // SAFETY: C++ lends the start of the cell of a live DOMException.
-    let wrapper = unsafe { wrap_wrappable(&CallContext::new(vm, realm), exception) };
+    let wrapper = unsafe { with_call_context(vm, realm, |cx| wrap_wrappable(cx, exception)) };
     promise_into_abi(create_rejected_promise(vm, realm, Value::from_object(wrapper)))
 }
 
@@ -186,7 +188,7 @@ pub extern "C" fn web_webidl_resolve_promise_with_wrappable(promise: *mut c_void
     let promise = unsafe { promise_from_abi(promise) };
     let realm = promise_realm(promise);
     // SAFETY: C++ lends the start of the cell of a live Bindings::GCAllocatedWrappable.
-    let wrapper = unsafe { wrap_wrappable(&CallContext::new(vm, realm), wrappable) };
+    let wrapper = unsafe { with_call_context(vm, realm, |cx| wrap_wrappable(cx, wrappable)) };
     resolve_promise(vm, promise, Value::from_object(wrapper));
 }
 
@@ -253,7 +255,7 @@ pub extern "C" fn web_webidl_create_promise_resolved_with_wrappable(
     let vm = Vm::of_this_thread();
     let realm = realm_of_settings(settings);
     // SAFETY: C++ lends the start of the cell of a live Bindings::GCAllocatedWrappable.
-    let wrapper = unsafe { wrap_wrappable(&CallContext::new(vm, realm), wrappable) };
+    let wrapper = unsafe { with_call_context(vm, realm, |cx| wrap_wrappable(cx, wrappable)) };
     promise_into_abi(create_resolved_promise(vm, realm, Value::from_object(wrapper)))
 }
 
@@ -271,7 +273,7 @@ pub extern "C" fn web_webidl_reject_promise_with_dom_exception(
     let promise = unsafe { promise_from_abi(promise) };
     let realm = settings.map_or_else(|| promise_realm(promise), realm_of_settings);
     // SAFETY: C++ lends the start of the cell of a live DOMException.
-    let wrapper = unsafe { wrap_wrappable(&CallContext::new(vm, realm), exception) };
+    let wrapper = unsafe { with_call_context(vm, realm, |cx| wrap_wrappable(cx, exception)) };
     reject_promise(vm, promise, Value::from_object(wrapper));
 }
 
@@ -349,12 +351,12 @@ pub extern "C" fn web_webidl_create_promise_rejected_with_simple_exception(
     promise_into_abi(create_rejected_promise(vm, realm, reason))
 }
 
-fn fulfill_with_undefined(_: &CallContext, (): (), _: Value) -> WebIdlResult<Value> {
+fn fulfill_with_undefined(_: &BrandedCallContext<'_>, (): (), _: Value) -> WebIdlResult<Value> {
     Ok(Value::UNDEFINED)
 }
 
 fn run_fulfillment_steps(
-    _: &CallContext,
+    _: &BrandedCallContext<'_>,
     steps: Gc<EmbedderCell<CppFulfillmentSteps>>,
     _: Value,
 ) -> WebIdlResult<Value> {
@@ -404,7 +406,7 @@ impl EmbedderValue for CppSettlementSteps {
 }
 
 fn run_settlement_steps_upon_fulfillment(
-    _: &CallContext,
+    _: &BrandedCallContext<'_>,
     steps: Gc<EmbedderCell<CppSettlementSteps>>,
     _: Value,
 ) -> WebIdlResult<Value> {
@@ -414,7 +416,7 @@ fn run_settlement_steps_upon_fulfillment(
 }
 
 fn run_settlement_steps_upon_rejection(
-    _: &CallContext,
+    _: &BrandedCallContext<'_>,
     steps: Gc<EmbedderCell<CppSettlementSteps>>,
     _: Value,
 ) -> WebIdlResult<Value> {
@@ -560,14 +562,22 @@ fn run_reaction_steps(cx: &CallContext, steps: &CppCell) -> WebIdlResult<Value> 
     Ok(Value::from_object(promise.promise()))
 }
 
-fn run_on_fulfilled(cx: &CallContext, steps: Gc<EmbedderCell<CppReactionSteps>>, _: Value) -> WebIdlResult<Value> {
+fn run_on_fulfilled(
+    cx: &BrandedCallContext<'_>,
+    steps: Gc<EmbedderCell<CppReactionSteps>>,
+    _: Value,
+) -> WebIdlResult<Value> {
     run_reaction_steps(
         cx,
         steps.on_fulfilled.as_ref().expect("the reaction has fulfillment steps"),
     )
 }
 
-fn run_on_rejected(cx: &CallContext, steps: Gc<EmbedderCell<CppReactionSteps>>, _: Value) -> WebIdlResult<Value> {
+fn run_on_rejected(
+    cx: &BrandedCallContext<'_>,
+    steps: Gc<EmbedderCell<CppReactionSteps>>,
+    _: Value,
+) -> WebIdlResult<Value> {
     run_reaction_steps(
         cx,
         steps.on_rejected.as_ref().expect("the reaction has rejection steps"),
@@ -641,20 +651,20 @@ pub extern "C" fn web_webidl_react_to_promise_with_callbacks(
 
 #[expect(clippy::unnecessary_wraps, reason = "reaction steps can throw")]
 fn invoke_on_fulfilled_callback(
-    cx: &CallContext,
+    cx: &BrandedCallContext<'_>,
     callbacks: Gc<EmbedderCell<PromiseReactionCallbacks>>,
     value: Value,
 ) -> WebIdlResult<Value> {
-    callbacks.on_fulfilled.invoke_and_report(cx.vm(), &[value]);
+    callbacks.on_fulfilled.invoke_and_report(cx.vm(), (), (value,));
     Ok(Value::UNDEFINED)
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "reaction steps can throw")]
 fn invoke_on_rejected_callback(
-    cx: &CallContext,
+    cx: &BrandedCallContext<'_>,
     callbacks: Gc<EmbedderCell<PromiseReactionCallbacks>>,
     reason: Value,
 ) -> WebIdlResult<Value> {
-    callbacks.on_rejected.invoke_and_report(cx.vm(), &[reason]);
+    callbacks.on_rejected.invoke_and_report(cx.vm(), (), (reason,));
     Ok(Value::UNDEFINED)
 }

@@ -12,9 +12,10 @@ use libjs_rust::api::{Gc, Realm, Trace};
 use crate::bindings::conversions::ToJs;
 use crate::bindings::global_object::relevant_global_object;
 use crate::bindings::interface::{Inherits, Wrappable, allocate};
-use crate::bindings::promise::{WebIdlPromise, create_promise};
+use crate::bindings::promise::create_promise;
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::file_api::blob::{BlobPropertyBag, EndingType};
 use crate::file_api::file::{File, FilePropertyBag};
 use crate::file_system::entry::{
@@ -83,7 +84,7 @@ impl FileSystemFileHandle {
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemfilehandle-getfile
-    pub(crate) fn get_file(&self, cx: &mut CallContext) -> WebIdlResult<WebIdlPromise> {
+    pub(crate) fn get_file<'w>(&self, cx: &mut BrandedCallContext<'w>) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
         let result = create_promise(cx.vm(), self.handle.realm());
 
@@ -136,20 +137,20 @@ impl FileSystemFileHandle {
                 let f = File::create(snapshot.binary_data, Utf16String::from_utf8(locator.name()), &options);
 
                 // 10. Resolve result with f.
-                Ok(allocate(cx.vm(), |_| f).to_js(cx)?)
+                Ok(cx.with_brand(|cx| allocate(cx.vm(), |_| f).to_js(cx))?)
             },
         );
 
         // 5. Return result.
-        Ok(result)
+        Ok(StoredPromise::from(result).load(cx))
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemfilehandle-createwritable
-    pub(crate) fn create_writable(
+    pub(crate) fn create_writable<'w>(
         &self,
-        cx: &mut CallContext,
+        cx: &mut BrandedCallContext<'w>,
         options: FileSystemCreateWritableOptions,
-    ) -> WebIdlResult<WebIdlPromise> {
+    ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
         // 3. Let realm be this's relevant Realm.
         let result = create_promise(cx.vm(), self.handle.realm());
@@ -206,20 +207,20 @@ impl FileSystemFileHandle {
                 let stream = FileSystemWritableFileStream::create(cx, buffer, mode);
 
                 // 4. Resolve result with stream.
-                Ok(stream.to_js(cx)?)
+                Ok(cx.with_brand(|cx| stream.to_js(cx))?)
             },
         );
 
         // 6. Return result.
-        Ok(result)
+        Ok(StoredPromise::from(result).load(cx))
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemfilehandle-createsyncaccesshandle
-    pub(crate) fn create_sync_access_handle(
+    pub(crate) fn create_sync_access_handle<'w>(
         &self,
-        cx: &mut CallContext,
+        cx: &mut BrandedCallContext<'w>,
         options: FileSystemCreateSyncAccessHandleOptions,
-    ) -> WebIdlResult<WebIdlPromise> {
+    ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
         // 3. Let realm be this's relevant Realm.
         let result = create_promise(cx.vm(), self.handle.realm());
@@ -292,12 +293,12 @@ impl FileSystemFileHandle {
                 let handle = allocate(cx.vm(), |_| FileSystemSyncAccessHandle::new(cx.realm(), entry, mode));
 
                 // 3. Resolve result with handle.
-                Ok(handle.to_js(cx)?)
+                Ok(cx.with_brand(|cx| handle.to_js(cx))?)
             },
         );
 
         // 7. Return result.
-        Ok(result)
+        Ok(StoredPromise::from(result).load(cx))
     }
 }
 
@@ -307,7 +308,7 @@ impl FileSystemFileHandle {
 impl Serializable for FileSystemFileHandle {
     fn serialization_steps(
         &self,
-        _: &mut CallContext,
+        _: &BrandedCallContext<'_>,
         serialized: &mut SerializationWriter,
         _for_storage: bool,
     ) -> WebIdlResult<()> {
@@ -315,7 +316,7 @@ impl Serializable for FileSystemFileHandle {
         Ok(())
     }
 
-    fn deserialization_steps(cx: &mut CallContext, serialized: &mut SerializationReader) -> WebIdlResult<Self> {
+    fn deserialization_steps(cx: &BrandedCallContext<'_>, serialized: &mut SerializationReader) -> WebIdlResult<Self> {
         Ok(Self {
             handle: FileSystemHandle::deserialize(cx, serialized, Some(FileSystemHandleKind::File))?,
         })

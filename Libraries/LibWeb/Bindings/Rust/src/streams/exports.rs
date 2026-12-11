@@ -18,9 +18,11 @@ use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, settings_object_of_realm};
 use crate::bindings::interface::{InterfaceCell, Ref, allocate, cell_into_abi};
 use crate::bindings::pending_exception::completed_normally;
-use crate::bindings::promise::{WebIdlPromise, create_promise, exception_value};
+use crate::bindings::promise::exception_value;
+use crate::bindings::world::StoredPromise;
+use crate::bindings::world::with_call_context;
 use crate::bindings::wrapper::wrap_wrappable_in_realm;
-use crate::bindings::{CallContext, Exception, MustNotThrow};
+use crate::bindings::{Exception, MustNotThrow};
 use crate::streams::algorithms::{CancelAlgorithm, PullAlgorithm};
 use crate::streams::cpp::{CppBytesSteps, CppFailureSteps, CppPromiseAlgorithm, CppReadRequest};
 use crate::streams::readable_byte_stream_controller::readable_byte_stream_controller_enqueue_native_bytes;
@@ -32,7 +34,7 @@ use crate::streams::readable_stream_generic_reader::ReadableStreamGenericReader;
 use crate::streams::readable_stream_tee::readable_stream_tee;
 use crate::streams::underlying_source::ReadableStreamController;
 
-fn promise_into_abi(promise: WebIdlPromise) -> *mut c_void {
+fn promise_into_abi(promise: StoredPromise) -> *mut c_void {
     promise.as_ptr().cast()
 }
 
@@ -55,7 +57,7 @@ pub extern "C" fn web_rust_readable_stream_settings_object(stream: &InterfaceCel
 #[unsafe(no_mangle)]
 pub extern "C" fn web_rust_readable_stream_create_promise(stream: &InterfaceCell) -> *mut c_void {
     let vm = Vm::of_this_thread();
-    promise_into_abi(create_promise(vm, stream.object::<ReadableStream>().realm()))
+    promise_into_abi(StoredPromise::create(vm, stream.object::<ReadableStream>().realm()))
 }
 
 /// Sets the stream up with byte reading support, https://streams.spec.whatwg.org/#readablestream-set-up-with-byte-reading-support,
@@ -72,14 +74,15 @@ pub extern "C" fn web_rust_readable_stream_set_up_with_byte_reading_support(
         pull_algorithm.map(CppPromiseAlgorithm::from_lent),
     );
     // NB: C++ sets a stream up in the realm that it created the stream in.
-    let cx = CallContext::new(vm, stream.realm());
-    ReadableStream::set_up_with_byte_reading_support(
-        stream,
-        &cx,
-        PullAlgorithm::WithByteReadingSupport(pull_algorithm),
-        CancelAlgorithm::ReturnsResolvedUndefined,
-        high_water_mark,
-    );
+    with_call_context(vm, stream.realm(), |cx| {
+        ReadableStream::set_up_with_byte_reading_support(
+            stream,
+            cx,
+            PullAlgorithm::WithByteReadingSupport(pull_algorithm),
+            CancelAlgorithm::ReturnsResolvedUndefined,
+            high_water_mark,
+        );
+    });
 }
 
 /// The [[state]] of the stream: 0 for "readable", 1 for "closed", and 2 for "errored".
@@ -343,8 +346,8 @@ pub extern "C" fn web_rust_readable_stream_default_reader_read_all_bytes(
 pub extern "C" fn web_rust_readable_stream_default_reader_read(reader: &InterfaceCell) -> *mut c_void {
     let vm = reader.vm();
     let reader = reader.object::<ReadableStreamDefaultReader>();
-    let mut cx = reader.generic().context(vm);
-    promise_into_abi(ReadableStreamDefaultReader::read(&reader, &mut cx).must())
+    let cx = reader.generic().context(vm);
+    promise_into_abi(ReadableStreamDefaultReader::read_steps(&reader, &cx).must())
 }
 
 /// The steps of the reader's cancel() with undefined as the reason, https://streams.spec.whatwg.org/#generic-reader-cancel

@@ -19,6 +19,7 @@ use crate::bindings::CallContext;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::ToJs;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
+use crate::bindings::world::with_call_context;
 use crate::indexed_db::idb_cursor::{AnyIDBCursor, IDBCursorDirection, IteratedRecord};
 use crate::indexed_db::idb_key_range::IDBKeyRange;
 use crate::indexed_db::idb_object_store::idb_cursor_result;
@@ -222,7 +223,7 @@ pub(crate) fn inject_a_generated_key(cx: &CallContext, value: Value, key_path: &
 }
 
 fn in_realm<R>(vm: &Vm, realm: Gc<Realm>, steps: impl FnOnce(&CallContext) -> R) -> R {
-    with_temporary_execution_context_and_callbacks(realm, || steps(&CallContext::new(vm, realm)))
+    with_temporary_execution_context_and_callbacks(realm, || with_call_context(vm, realm, |cx| steps(cx)))
 }
 
 // https://w3c.github.io/IndexedDB/#delete-records-from-an-object-store
@@ -340,13 +341,15 @@ pub(crate) fn records_conversion(
                             // https://w3c.github.io/IndexedDB/#retrieve-multiple-items-from-an-index
                             // 5.5 ("record"): Let recordSnapshot be a new record snapshot with its key set to index
                             //                 key, value set to value, and primary key set to key.
-                            IDBRecord::create(
-                                vm,
-                                Rc::new(record.key.clone()),
-                                value,
-                                Rc::new(record.primary_key.clone()),
-                            )
-                            .to_js(cx)?
+                            cx.with_brand(|cx| {
+                                IDBRecord::create(
+                                    vm,
+                                    Rc::new(record.key.clone()),
+                                    value.into(),
+                                    Rc::new(record.primary_key.clone()),
+                                )
+                                .to_js(cx)
+                            })?
                         }
                     };
                     // https://w3c.github.io/IndexedDB/#retrieve-multiple-items-from-an-object-store
@@ -387,7 +390,7 @@ pub(crate) fn cursor_conversion(vm: &Vm, realm: Gc<Realm>, cursor: AnyIDBCursor)
                 cursor.set_found(None, None);
 
                 // 9.2.4. Return null.
-                return Ok(idb_cursor_result(cx, None));
+                return Ok(cx.with_brand(|cx| idb_cursor_result(cx, None)));
             };
             // 13. If cursor’s key only flag is false, then:
             // 13.2. Set cursor’s value to ! StructuredDeserialize(serialized, targetRealm)
@@ -406,7 +409,7 @@ pub(crate) fn cursor_conversion(vm: &Vm, realm: Gc<Realm>, cursor: AnyIDBCursor)
             );
 
             // 15. Return cursor.
-            Ok(idb_cursor_result(cx, Some(cursor)))
+            Ok(cx.with_brand(|cx| idb_cursor_result(cx, Some(cursor))))
         })
     })
 }

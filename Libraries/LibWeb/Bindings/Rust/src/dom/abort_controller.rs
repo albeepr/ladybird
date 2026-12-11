@@ -12,6 +12,8 @@ use libjs_rust::api::{Trace, Value, Vm};
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
 use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::world::with_call_context;
+use crate::bindings::world::{self, BrandedCallContext};
 use crate::bindings::{CallContext, WebIdlResult};
 use crate::dom::abort_signal::AbortSignal;
 use crate::fetch::fetch_method::deserialize_a_serialized_abort_reason;
@@ -37,20 +39,24 @@ impl AbortController {
         self.signal
     }
 
-    pub(crate) fn construct(cx: &mut CallContext) -> WebIdlResult<Ref<Self>> {
+    pub(crate) fn construct(cx: &BrandedCallContext<'_>) -> WebIdlResult<Ref<Self>> {
         Ok(Self::create(cx.vm()))
     }
 
     // https://dom.spec.whatwg.org/#dom-abortcontroller-signal
-    pub(crate) fn get_signal(&self, _: &mut CallContext) -> WebIdlResult<Ref<AbortSignal>> {
+    pub(crate) fn get_signal(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Ref<AbortSignal>> {
         // The signal getter steps are to return this’s signal.
         Ok(self.signal)
     }
 
     // https://dom.spec.whatwg.org/#dom-abortcontroller-abort
-    pub(crate) fn abort(&self, cx: &mut CallContext, reason: Option<Value>) -> WebIdlResult<()> {
+    pub(crate) fn abort<'w>(
+        &self,
+        cx: &mut BrandedCallContext<'w>,
+        reason: Option<world::Value<'w>>,
+    ) -> WebIdlResult<()> {
         // The abort(reason) method steps are to signal abort on this with reason if it is given.
-        self.signal_abort(cx, reason);
+        self.signal_abort(cx, reason.map(world::Value::raw));
         Ok(())
     }
 
@@ -92,5 +98,5 @@ pub unsafe extern "C" fn web_rust_abort_controller_abort_with_serialized_reason(
     // SAFETY: Guaranteed by the caller.
     let reason = unsafe { deserialize_a_serialized_abort_reason(vm, realm, abort_reason) };
     let controller = controller.object::<AbortController>();
-    controller.signal_abort(&CallContext::new(vm, realm), Some(reason));
+    with_call_context(vm, realm, |cx| controller.signal_abort(cx, Some(reason)));
 }

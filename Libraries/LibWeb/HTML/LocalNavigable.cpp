@@ -42,12 +42,9 @@
 #include <LibWeb/DOM/Range.h>
 #include <LibWeb/DOM/StaticRange.h>
 #include <LibWeb/DOM/Text.h>
-#include <LibWeb/Editing/ClipboardSerializer.h>
 #include <LibWeb/Editing/EditingHistory.h>
 #include <LibWeb/Editing/Internal/Algorithms.h>
-#include <LibWeb/Editing/SpellCheckController.h>
 #include <LibWeb/Editing/TextReplacement.h>
-#include <LibWeb/Editing/WritingSuggestionController.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
 #include <LibWeb/Fetch/Fetching/Fetching.h>
 #include <LibWeb/Fetch/Infrastructure/FetchAlgorithms.h>
@@ -3355,15 +3352,20 @@ void LocalNavigable::resolve_async_scroll_operation(Compositing::AsyncScrollOper
     // Notifying a scroll's completion can start the next scroll of the same scrolling box, so the finished scroll
     // leaves the list of scrolls in progress before it is reported.
     Optional<FinishedScroll> finished;
+    Optional<Web::AsyncScrollNodeStableID> box_clamped_by_layout;
     m_pending_async_scroll_operations.remove_first_matching([&](auto const& pending) {
         if (pending.operation_id != operation_id)
             return false;
         finished = finished_scroll(pending);
+        if (pending.box_clamped_by_layout)
+            box_clamped_by_layout = pending.stable_node_id;
         return true;
     });
     if (!finished.has_value())
         return;
 
+    if (box_clamped_by_layout.has_value())
+        request_offset_report(*box_clamped_by_layout);
     resolve_promises_of_finished_scroll(finished->promises);
     note_scroll_sequences_may_have_completed();
 }
@@ -4567,7 +4569,8 @@ Utf16String LocalNavigable::selected_text() const
     auto range = selection->range();
     if (!range)
         return Utf16String {};
-    return Editing::serialize_range_as_plain_text_for_clipboard(*range);
+    // NB: libweb_rust serializes the range, see Rust/src/editing/clipboard.rs.
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_editing_serialize_range_as_plain_text_for_clipboard(range.ptr()));
 }
 
 Utf16String LocalNavigable::selected_html_for_clipboard() const
@@ -4581,9 +4584,11 @@ Utf16String LocalNavigable::selected_html_for_clipboard() const
         return {};
 
     auto range = selection->range();
-    if (!range)
+    if (!range || range->collapsed())
         return {};
-    return Editing::serialize_range_as_html_for_clipboard(*range);
+    document->update_layout_if_needed_for_node(range->common_ancestor_container(), DOM::UpdateLayoutReason::NavigableSelectedText);
+    // NB: libweb_rust serializes the range, see Rust/src/editing/clipboard.rs.
+    return Utf16String::adopt_raw(DOM::RustFFI::rust_editing_serialize_range_as_html_for_clipboard(range.ptr()));
 }
 
 Utf16String LocalNavigable::cut_selected_text() const
@@ -4650,7 +4655,7 @@ void LocalNavigable::undo()
     if (!document)
         return;
 
-    (void)Editing::perform_history_action(*document, Editing::HistoryAction::Undo);
+    DOM::RustFFI::rust_editing_perform_history_action(document.ptr(), DOM::RustFFI::HistoryAction::Undo);
 }
 
 void LocalNavigable::redo()
@@ -4659,7 +4664,7 @@ void LocalNavigable::redo()
     if (!document)
         return;
 
-    (void)Editing::perform_history_action(*document, Editing::HistoryAction::Redo);
+    DOM::RustFFI::rust_editing_perform_history_action(document.ptr(), DOM::RustFFI::HistoryAction::Redo);
 }
 
 bool LocalNavigable::dispatch_composition_event(Utf16FlyString const& event_name, Utf16View data)
@@ -4784,8 +4789,7 @@ void LocalNavigable::end_input_method_composition(Optional<Utf16View> final_text
         return;
 
     if (auto document = active_document()) {
-        document->spell_check_controller().did_end_input_method_composition();
-        document->writing_suggestion_controller().did_end_input_method_composition();
+        Editing::queue_editing_tasks(*document, DOM::RustFFI::rust_editing_did_end_input_method_composition(document.ptr(), Editing::editing_services(*document)));
     }
 
     // https://w3c.github.io/uievents/#event-type-compositionend
@@ -4888,8 +4892,8 @@ void LocalNavigable::replace_input_method_marked_text(Utf16View text)
     // of text.
     if (!m_input_method_composition_active) {
         document->set_is_input_method_composing(true);
-        if (auto* controller = document->writing_suggestion_controller_if_exists())
-            controller->did_start_input_method_composition();
+        if (document->editing_follows_caret())
+            DOM::RustFFI::rust_editing_did_start_input_method_composition(document.ptr());
         m_input_method_composition_active = true;
         // https://w3c.github.io/uievents/#events-composition-canceling
         // If the initial compositionstart event is canceled then the text composition session SHOULD be terminated.
@@ -5583,38 +5587,20 @@ bool LocalNavigable::paint_next_frame_if_needed(DOM::UpdateLayoutReason layout_r
     return true;
 }
 
-void LocalNavigable::render_screenshot(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin)
+void LocalNavigable::render_screenshot(Compositing::ScreenshotRequestId request_id, Gfx::IntSize size, PaintConfig paint_config, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin)
 {
-    // A screenshot that a lost Compositor process didn't take is taken once more, from the relaunched one.
-    render_screenshot_once(target, paint_config, origin, [weak_this = GC::Weak { *this }, target, paint_config, origin, callback = move(callback)](auto result) mutable {
-        if (!weak_this || weak_this->has_been_destroyed()) {
-            callback(result == Compositor::ScreenshotResult::Taken ? result : Compositor::ScreenshotResult::Failed);
-            return;
-        }
-        // NB: A transport that has closed leaves no connection behind, possibly before the page hears of the loss.
-        if (result == Compositor::ScreenshotResult::Failed && weak_this->has_compositor_context() && !weak_this->compositor_context().has_compositor_connection())
-            weak_this->page().did_lose_compositor();
-        auto compositor_was_lost = result == Compositor::ScreenshotResult::CompositorLost || weak_this->page().is_compositor_lost();
-        if (result == Compositor::ScreenshotResult::Taken || !compositor_was_lost) {
-            callback(result);
-            return;
-        }
-        weak_this->page().when_compositor_reconnects([weak_this, target = move(target), paint_config, origin, callback = move(callback)]() mutable {
-            if (!weak_this || weak_this->has_been_destroyed()) {
-                callback(Compositor::ScreenshotResult::Failed);
-                return;
-            }
-            weak_this->render_screenshot_once(move(target), paint_config, origin, [callback = move(callback)](auto result) {
-                callback(result == Compositor::ScreenshotResult::CompositorLost ? Compositor::ScreenshotResult::Failed : result);
-            });
-        });
-    });
+    paint_config.records_whole_document = true;
+    render_screenshot_frame({ request_id, size, paint_config, origin }, move(callback));
 }
 
-void LocalNavigable::render_screenshot_once(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback)
+void LocalNavigable::render_screenshot_frame(ScreenshotFrame frame, Function<void(Compositor::ScreenshotResult)> callback)
 {
-    if (!has_compositor_context()) {
-        callback(Compositor::ScreenshotResult::Failed);
+    if (has_been_destroyed() || !has_compositor_context()) {
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
+        return;
+    }
+    if (page().is_compositor_lost()) {
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
         return;
     }
 
@@ -5624,20 +5610,30 @@ void LocalNavigable::render_screenshot_once(NonnullRefPtr<Gfx::Bitmap> target, P
         return is<RemoteNavigable>(*navigable);
     });
     if (!has_remote_descendant) {
-        render_screenshot_of_painted_subtree(move(target), paint_config, origin, move(callback));
+        commit_screenshot_frame(frame, move(callback));
         return;
     }
-    compositor_context().prepare_remote_descendants_for_screenshot([weak_this = GC::Weak { *this }, target = move(target), paint_config, origin, callback = move(callback)]() mutable {
-        if (!weak_this || weak_this->has_been_destroyed() || !weak_this->has_compositor_context()) {
-            callback(Compositor::ScreenshotResult::Failed);
+    compositor_context().prepare_remote_descendants_for_screenshot(frame.request_id, [weak_this = GC::Weak { *this }, weak_page = GC::Weak { page() }, frame, callback = move(callback)]() mutable {
+        if (!weak_this) {
+            if (weak_page)
+                fail_screenshot_frame(*weak_page, frame.request_id, move(callback));
             return;
         }
-        weak_this->render_screenshot_of_painted_subtree(move(target), paint_config, origin, move(callback));
+        weak_this->commit_screenshot_frame(frame, move(callback));
     });
 }
 
-void LocalNavigable::render_screenshot_of_painted_subtree(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig paint_config, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback)
+void LocalNavigable::commit_screenshot_frame(ScreenshotFrame const& frame, Function<void(Compositor::ScreenshotResult)> callback)
 {
+    if (has_been_destroyed() || !has_compositor_context()) {
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
+        return;
+    }
+    if (page().is_compositor_lost()) {
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
+        return;
+    }
+
     // The compositor composes the display lists this process last published for the navigables of the subtree. A
     // descendant that has not painted since it changed, such as one whose document has just loaded, would be missing
     // from the screenshot, so paint it first as the rendering update would, after preparing the canvases.
@@ -5652,14 +5648,55 @@ void LocalNavigable::render_screenshot_of_painted_subtree(NonnullRefPtr<Gfx::Bit
             navigable->paint_next_frame_if_needed(DOM::UpdateLayoutReason::ProcessScreenshot);
     }
 
-    paint_config.records_whole_document = true;
-    if (!commit_frame(paint_config)) {
-        callback(Compositor::ScreenshotResult::Failed);
+    // A transport that has closed leaves no connection behind, possibly before the page hears of the loss.
+    auto wait_for_lost_compositor = [&] {
+        page().did_lose_compositor();
+        render_screenshot_frame_once_compositor_reconnects(frame, move(callback));
+    };
+    if (!commit_frame(frame.paint_config)) {
+        if (!compositor_context().has_compositor_connection()) {
+            wait_for_lost_compositor();
+            return;
+        }
+        fail_screenshot_frame(page(), frame.request_id, move(callback));
         return;
     }
     // The screenshot is of what the compositor composes, so every frame committed before it is presented first.
     main_thread_event_loop().take_committed_frames_in();
-    compositor_context().request_screenshot(move(target), origin, move(callback));
+    if (!compositor_context().name_screenshot_frame(frame.request_id, frame.size, frame.origin)) {
+        wait_for_lost_compositor();
+        return;
+    }
+
+    // A compositor that replaces a lost one is told of the frame again, until the Browser has the screenshot.
+    page().hold_screenshot_until_finished(frame.request_id, [weak_this = GC::Weak { *this }, frame](Page& page) {
+        if (!weak_this) {
+            fail_screenshot_frame(page, frame.request_id, {});
+            return;
+        }
+        weak_this->render_screenshot_frame(frame, {});
+    });
+    if (callback)
+        callback(Compositor::ScreenshotResult::FrameNamed);
+}
+
+void LocalNavigable::render_screenshot_frame_once_compositor_reconnects(ScreenshotFrame const& frame, Function<void(Compositor::ScreenshotResult)> callback)
+{
+    page().when_compositor_reconnects([weak_this = GC::Weak { *this }, weak_page = GC::Weak { page() }, frame, callback = move(callback)]() mutable {
+        if (!weak_this) {
+            if (weak_page)
+                fail_screenshot_frame(*weak_page, frame.request_id, move(callback));
+            return;
+        }
+        weak_this->render_screenshot_frame(frame, move(callback));
+    });
+}
+
+void LocalNavigable::fail_screenshot_frame(Page& page, Compositing::ScreenshotRequestId request_id, Function<void(Compositor::ScreenshotResult)> callback)
+{
+    page.cancel_screenshot(request_id);
+    if (callback)
+        callback(Compositor::ScreenshotResult::Failed);
 }
 
 void LocalNavigable::abort_in_flight_smooth_scrolls(Web::AsyncScrollNodeStableID stable_node_id)
@@ -5725,6 +5762,25 @@ void LocalNavigable::drop_unsent_smooth_scroll(Compositing::ScrollRequest& scrol
     note_scroll_sequences_may_have_completed();
 }
 
+// NB: The compositor answers every request with where it keeps the box, even one that asks for nothing. So, a request
+//     waiting for the next frame answers this too, and keeps its place among wheel steps. And a request would abort a
+//     smooth scroll of this thread's, so the request waits for the scroll's end instead.
+void LocalNavigable::request_offset_report(Web::AsyncScrollNodeStableID stable_node_id)
+{
+    auto state = m_scroll_request_states.get(stable_node_id);
+    if (state.has_value() && state->unsent_request.has_value())
+        return;
+    bool runs_a_smooth_scroll_of_this_thread = false;
+    for (auto& pending : m_pending_async_scroll_operations) {
+        if (pending.stable_node_id == stable_node_id && pending.operation_id >= Compositing::first_operation_id_the_main_thread_requests) {
+            pending.box_clamped_by_layout = true;
+            runs_a_smooth_scroll_of_this_thread = true;
+        }
+    }
+    if (!runs_a_smooth_scroll_of_this_thread)
+        (void)unsent_scroll_request_for(stable_node_id);
+}
+
 void LocalNavigable::request_scroll_jump(Web::AsyncScrollNodeStableID stable_node_id, ScrollTrigger trigger)
 {
     auto scroll_offset = scroll_offset_for(stable_node_id);
@@ -5745,12 +5801,6 @@ void LocalNavigable::request_scroll_jump(Web::AsyncScrollNodeStableID stable_nod
 
 void LocalNavigable::request_smooth_scroll(Web::AsyncScrollNodeStableID stable_node_id, Compositing::RequestedSmoothScroll smooth_scroll)
 {
-    // The compositor moves the box before the box holds another scroll offset here, which is how the render state
-    // tells that a box has been scrolled otherwise.
-    if (auto* arena = active_document()->layout_node_arena_if_created()) {
-        u8 generated_for = stable_node_id.kind == Web::AsyncScrollNodeKind::PseudoElement ? stable_node_id.pseudo_element_type + 1 : 0;
-        Layout::RustFFI::render_state_note_box_has_been_scrolled(arena->host(), stable_node_id.node_id.value(), generated_for);
-    }
     if (smooth_scroll.destination_is_relative) {
         if (auto const* scrolling_box = committed_scrolling_box_for_async_scroll_node(*active_document(), stable_node_id)) {
             smooth_scroll.relative_lower_bound = device_scroll_offset(Painting::minimum_scroll_offset(*scrolling_box));
@@ -5830,6 +5880,10 @@ void LocalNavigable::did_store_scroll_offset(Web::AsyncScrollNodeStableID stable
     note_scroll_sequence_moved(stable_node_id);
     if (compositor_scroll_request == Painting::CompositorScrollRequest::None || !has_compositor_context())
         return;
+    if (compositor_scroll_request == Painting::CompositorScrollRequest::OffsetReport) {
+        request_offset_report(stable_node_id);
+        return;
+    }
     request_scroll_jump(stable_node_id, compositor_scroll_request == Painting::CompositorScrollRequest::UserInputJump ? ScrollTrigger::UserInput : ScrollTrigger::Programmatic);
 }
 
