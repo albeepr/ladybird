@@ -308,8 +308,8 @@ def main() -> int:
     parser.add_argument("--output", required=True, type=Path, help="the .tar.gz to write, holding Ladybird.app")
     args = parser.parse_args()
 
-    app = args.install_dir / "bundle" / "Lockedemus.app"
-    built_app_binary = args.build_dir / "bin" / "Lockedemus.app" / "Contents" / "MacOS" / "ladybird"
+    app = args.install_dir / "bundle" / "Owlguard.app"
+    built_app_binary = args.build_dir / "bin" / "Owlguard.app" / "Contents" / "MacOS" / "ladybird"
     if not (app / "Contents" / "MacOS" / "ladybird").is_file():
         sys.exit(f"error: no installed app bundle at {app}")
     if not built_app_binary.is_file():

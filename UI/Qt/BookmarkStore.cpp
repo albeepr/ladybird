@@ -198,7 +198,7 @@ BookmarkStore BookmarkStore::create(ByteString bookmarks_path, WebView::FaviconS
 
     auto bookmarks_json = WebView::read_json_file(store.m_bookmarks_path);
     if (bookmarks_json.is_error()) {
-        warnln("Unable to read Lockedemus bookmarks: {}", bookmarks_json.error());
+        warnln("Unable to read Owlguard bookmarks: {}", bookmarks_json.error());
         return store;
     }
 
@@ -614,7 +614,7 @@ void BookmarkStore::persist_bookmarks()
 
     if (!m_bookmarks_path.is_empty()) {
         if (auto result = WebView::write_json_file(m_bookmarks_path, root); result.is_error())
-            warnln("Unable to persist Lockedemus bookmarks: {}", result.error());
+            warnln("Unable to persist Owlguard bookmarks: {}", result.error());
     }
 }
 

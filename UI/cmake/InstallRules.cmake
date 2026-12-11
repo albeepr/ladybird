@@ -5,7 +5,7 @@ include(GNUInstallDirs)
 set(package Ladybird)
 
 if (APPLE)
-    set(ladybird_executable_install_dir bundle/Lockedemus.app/Contents/MacOS)
+    set(ladybird_executable_install_dir bundle/Owlguard.app/Contents/MacOS)
     set(ladybird_helper_install_dir ${ladybird_executable_install_dir})
 elseif (WIN32)
     set(ladybird_executable_install_dir ${CMAKE_INSTALL_BINDIR})
@@ -73,7 +73,7 @@ list(REMOVE_ITEM all_required_lagom_libraries ladybird)
 if (APPLE)
     # The build puts the application bundle together around the executables, and the install does the same with the
     # parts of it that the build made.
-    set(bundle_contents_dir bundle/Lockedemus.app/Contents)
+    set(bundle_contents_dir bundle/Owlguard.app/Contents)
     install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Info.plist" DESTINATION ${bundle_contents_dir} COMPONENT ladybird_Runtime)
     install(FILES "${LADYBIRD_BUNDLE_DIR}/Contents/Resources/app_icon.icns" DESTINATION ${bundle_contents_dir}/Resources
         COMPONENT ladybird_Runtime)
@@ -90,7 +90,7 @@ if (APPLE)
     # Copy the shared libraries from lib/ to Lockedemus.app/Contents/lib. Static libraries are linked into the executables,
     # so nothing loads them from the bundle.
     install(CODE "
-    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Lockedemus.app/Contents)
+    set(contents_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bundle/Owlguard.app/Contents)
     set(lib_dir \$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR})
     if (IS_ABSOLUTE ${CMAKE_INSTALL_LIBDIR})
       set(lib_dir \$ENV{DESTDIR}${CMAKE_INSTALL_LIBDIR})
@@ -127,9 +127,9 @@ if (vcpkg_runtime_dependencies)
     set(vcpkg_library_install_dir ${CMAKE_INSTALL_LIBDIR})
     set(qt_plugins "")
     if (APPLE)
-        set(vcpkg_library_install_dir bundle/Lockedemus.app/Contents/lib)
-        set(qt_plugins_dir bundle/Lockedemus.app/Contents/PlugIns)
-        set(qt_conf_dir bundle/Lockedemus.app/Contents/Resources)
+        set(vcpkg_library_install_dir bundle/Owlguard.app/Contents/lib)
+        set(qt_plugins_dir bundle/Owlguard.app/Contents/PlugIns)
+        set(qt_conf_dir bundle/Owlguard.app/Contents/Resources)
         set(qt_conf_plugins PlugIns)
 
         get_target_property(qt_core_type Qt6::Core TYPE)

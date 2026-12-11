@@ -905,7 +905,7 @@ Optional<int> Application::exit_status_if_done() const
         return {};
     if (hub().browser_is_unresponsive()) {
         // FIXME: Offer to end the unresponsive browser, as is done when the Hub is in its own process.
-        warnln("Lockedemus is already running with this profile, but it is not responding");
+        warnln("Owlguard is already running with this profile, but it is not responding");
         return WebView::BrowserProcess::unresponsive_browser_exit_status;
     }
     outln("Opening in existing process");
@@ -1453,7 +1453,7 @@ void Application::create_session_store(ByteString const& data_directory, bool pe
         // Fall back without modifying the existing Sessions database.
         auto session_database = TRY(Database::Database::create(data_directory, "Sessions"sv, { .foreign_keys = Database::Database::ForeignKeys::Yes }));
         if (TRY(SessionStore::migrate_schema(session_database)) != Database::MigrationOutcome::Success)
-            return Error::from_string_literal("Sessions database was created by a newer Lockedemus version");
+            return Error::from_string_literal("Sessions database was created by a newer Owlguard version");
         return SessionStore::create(session_database, launch_restore_policy());
     }();
     if (session_store.is_error()) {
@@ -1520,7 +1520,7 @@ void Application::create_history_store(ByteString const& data_directory, bool us
     if (created.is_error())
         dbgln("Unable to open the History database: {}", created.error());
     else
-        dbgln("History database was created by a newer Lockedemus version; favicons and history will not be persisted this session");
+        dbgln("History database was created by a newer Owlguard version; favicons and history will not be persisted this session");
     m_favicon_store = WebView::FaviconStore::create();
     m_history_store = WebView::HistoryStore::create(*m_favicon_store);
     create_autocomplete_service({});

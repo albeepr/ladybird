@@ -270,7 +270,7 @@ void PasswordsPage::export_entries()
         auto* dialog = new QFileDialog(nullptr, "Export passwords", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setAcceptMode(QFileDialog::AcceptSave);
-        dialog->selectFile("Lockedemus Passwords.csv");
+        dialog->selectFile("Owlguard Passwords.csv");
 
         QObject::connect(dialog, &QDialog::finished, [dialog = QPointer { dialog }](auto result) {
             auto& store = PasswordStore::the();

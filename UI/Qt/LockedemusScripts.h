@@ -3641,7 +3641,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
             makeButton("lkd-yt-snap", "Snapshot (save this frame)", ICONS.camera, snapshot),
             makeButton("lkd-yt-loop", "Repeat this video", ICONS.loop, () => toggleLoop()),
             makeButton("lkd-yt-cine", "Cinema mode", ICONS.cinema, () => setOption("cinema", !S.cinema)),
-            makeButton("lkd-yt-tools", "Lockedemus YouTube tools", ICONS.tools, () => togglePanel()),
+            makeButton("lkd-yt-tools", "Owlguard YouTube tools", ICONS.tools, () => togglePanel()),
         ]);
         controls.insertBefore(box, controls.firstChild);
         refreshButtons();
@@ -3690,7 +3690,7 @@ html.lkd-cinema #cinematics, html.lkd-cinema #cinematics-container { display: no
         };
         return el("div", { id: "lkd-yt-panel", onwheel: e => e.stopPropagation() }, [
             el("h2", {}, [el("span", { text: "YouTube tools" }), el("button", { class: "lkd-close", title: "Close", onclick: () => togglePanel(false) }, ["×"])]),
-            el("div", { class: "lkd-note", text: "Built into Lockedemus. Settings stay on this Mac." }),
+            el("div", { class: "lkd-note", text: "Built into Owlguard. Settings stay on this Mac." }),
 
             el("h3", { text: "Playback" }),
             select("quality", "Start videos in", [["highres", "Best available"], ["hd2160", "4K (2160p)"], ["hd1440", "1440p"], ["hd1080", "1080p HD"], ["hd720", "720p HD"], ["large", "480p"], ["medium", "360p"], ["small", "240p"], ["tiny", "144p"], ["auto", "YouTube decides"]]),

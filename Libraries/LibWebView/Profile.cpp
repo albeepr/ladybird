@@ -68,7 +68,7 @@ void Profile::remove_temporary_root()
         return;
     if (FileSystem::exists(*m_temporary_root)) {
         if (auto result = FileSystem::remove(*m_temporary_root, FileSystem::RecursionMode::Allowed); result.is_error())
-            warnln("Unable to remove temporary Lockedemus profile '{}': {}", *m_temporary_root, result.error());
+            warnln("Unable to remove temporary Owlguard profile '{}': {}", *m_temporary_root, result.error());
     }
     m_temporary_root.clear();
 }

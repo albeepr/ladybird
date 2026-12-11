@@ -423,7 +423,7 @@ void Application::create_application_actions(PageOptions const& options)
             tab->view().take_screenshot_from_menu();
     });
     m_screenshot_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X));
-    m_lock_action = make_action("&Lock Lockedemus"sv, []() { AppLock::the().lock(); });
+    m_lock_action = make_action("&Lock Owlguard"sv, []() { AppLock::the().lock(); });
     m_lock_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L));
 
     // Lockedemus: fill password.

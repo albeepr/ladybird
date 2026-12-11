@@ -89,14 +89,14 @@ void AppLock::show_lock_window()
 {
     auto* window = new QWidget(nullptr, Qt::Window);
     window->setAttribute(Qt::WA_DeleteOnClose);
-    window->setWindowTitle(QStringLiteral("Lockedemus"));
+    window->setWindowTitle(QStringLiteral("Owlguard"));
     window->setFixedSize(380, 230);
 
     auto* layout = new QVBoxLayout(window);
     layout->setContentsMargins(28, 28, 28, 24);
     layout->setSpacing(12);
 
-    auto* title = new QLabel(QStringLiteral("Lockedemus is locked"), window);
+    auto* title = new QLabel(QStringLiteral("Owlguard is locked"), window);
     auto title_font = title->font();
     title_font.setPointSize(title_font.pointSize() + 6);
     title_font.setBold(true);
@@ -131,7 +131,7 @@ void AppLock::ask_for_touch_id()
     if (!m_locked || m_asking)
         return;
     m_asking = true;
-    WebView::PasswordVault::verify_user("unlock Lockedemus"sv, [this](bool verified) {
+    WebView::PasswordVault::verify_user("unlock Owlguard"sv, [this](bool verified) {
         m_asking = false;
         if (verified) {
             unlock();

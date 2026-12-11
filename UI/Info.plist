@@ -9,15 +9,15 @@
         ${LADYBIRD_ICON_COMPOSER_PLIST_ENTRY}
         ${LADYBIRD_SPARKLE_PLIST_ENTRIES}
         <key>NSHumanReadableCopyright</key>
-        <string>Lockedemus © Dexter Computers. Built on open-source software; see about:licenses.</string>
+        <string>Owlguard © Dexter Computers. Built on open-source software; see about:licenses.</string>
         <key>CFBundlePackageType</key>
         <string>APPL</string>
         <key>CFBundleGetInfoString</key>
-        <string>Lockedemus by Dexter Computers</string>
+        <string>Owlguard by Dexter Computers</string>
         <key>CFBundleName</key>
-        <string>Lockedemus</string>
+        <string>Owlguard</string>
         <key>CFBundleDisplayName</key>
-        <string>Lockedemus</string>
+        <string>Owlguard</string>
         <key>CFBundleSignature</key>
         <string></string>
         <key>CFBundleExecutable</key>
@@ -35,17 +35,17 @@
         <key>NSHighResolutionCapable</key>
         <string>True</string>
         <key>NSLocationUsageDescription</key>
-        <string>Lockedemus needs your location to provide it to websites that request geolocation access.</string>
+        <string>Owlguard needs your location to provide it to websites that request geolocation access.</string>
         <key>NSLocationWhenInUseUsageDescription</key>
-        <string>Lockedemus needs your location to provide it to websites that request geolocation access.</string>
+        <string>Owlguard needs your location to provide it to websites that request geolocation access.</string>
         <key>NSBluetoothAlwaysUsageDescription</key>
-        <string>Lockedemus uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
+        <string>Owlguard uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
         <key>NSCameraUsageDescription</key>
-        <string>Lockedemus needs access to your camera to provide video capture to websites that request it.</string>
+        <string>Owlguard needs access to your camera to provide video capture to websites that request it.</string>
         <key>NSCameraUseContinuityCameraDeviceType</key>
         <true/>
         <key>NSMicrophoneUsageDescription</key>
-        <string>Lockedemus needs access to your microphone to provide audio capture to websites that request it.</string>
+        <string>Owlguard needs access to your microphone to provide audio capture to websites that request it.</string>
         <key>CFBundleDocumentTypes</key>
         <array>
             <dict>

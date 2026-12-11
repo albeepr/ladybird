@@ -467,8 +467,8 @@ void Tab::initialize(Optional<u64> hub_view_id)
                 site = MUST(site.substring_from_byte_offset(prefix.length()));
         }
         auto text = username.is_empty()
-            ? QStringLiteral("Lockedemus can keep this password in your encrypted password vault.")
-            : qformatted("Lockedemus can keep the password for {} in your encrypted password vault.", username);
+            ? QStringLiteral("Owlguard can keep this password in your encrypted password vault.")
+            : qformatted("Owlguard can keep the password for {} in your encrypted password vault.", username);
 
         Vector<PageCard::Button> buttons;
         buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
@@ -2163,7 +2163,7 @@ void Tab::suggest_strong_password()
     Vector<PageCard::Button> buttons;
     buttons.append({ "OK", PageCard::ButtonRole::Primary, {} });
     m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Strong password filled in"),
-        QStringLiteral("It's also copied for 90 seconds. When you finish signing up, Lockedemus will offer to save it in your passwords."), AK::move(buttons));
+        QStringLiteral("It's also copied for 90 seconds. When you finish signing up, Owlguard will offer to save it in your passwords."), AK::move(buttons));
 }
 
 void Tab::maybe_offer_strong_password()
@@ -2194,7 +2194,7 @@ void Tab::maybe_offer_strong_password()
                             self->suggest_strong_password();
                     } });
     m_window->show_page_card(BrowserWindow::PageCardSlot::SavePassword, QStringLiteral("Create a strong password?"),
-        QStringLiteral("Lockedemus can fill in a strong password for this sign-up form, then offer to save it. Any time: Edit › Suggest Strong Password (⌥⌘G)."), AK::move(buttons));
+        QStringLiteral("Owlguard can fill in a strong password for this sign-up form, then offer to save it. Any time: Edit › Suggest Strong Password (⌥⌘G)."), AK::move(buttons));
 }
 
 

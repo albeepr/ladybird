@@ -18,7 +18,7 @@ bool mark_as_web_download(ByteString const& path)
     @autoreleasepool {
         auto* url = [NSURL fileURLWithFileSystemRepresentation:path.characters() isDirectory:NO relativeToURL:nil];
         auto* properties = @ {
-            (__bridge NSString*)kLSQuarantineAgentNameKey : @"Lockedemus",
+            (__bridge NSString*)kLSQuarantineAgentNameKey : @"Owlguard",
             (__bridge NSString*)kLSQuarantineTypeKey : (__bridge NSString*)kLSQuarantineTypeWebDownload,
         };
 

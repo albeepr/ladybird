@@ -404,12 +404,12 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
     bool file_scheme_urls_have_tuple_origins = false;
 
     Core::ArgsParser args_parser;
-    args_parser.set_general_help("The Lockedemus web browser :^)");
+    args_parser.set_general_help("The Owlguard web browser :^)");
     args_parser.add_positional_argument(raw_urls, "URLs to open", "url", Core::ArgsParser::Required::No);
 
     args_parser.add_option(Core::ArgsParser::Option {
         .argument_mode = Core::ArgsParser::OptionArgumentMode::Optional,
-        .help_string = "Run Lockedemus without a browser window. Mode may be 'screenshot' (default), 'layout-tree', 'text', 'manual', or 'terminal'.",
+        .help_string = "Run Owlguard without a browser window. Mode may be 'screenshot' (default), 'layout-tree', 'text', 'manual', or 'terminal'.",
         .long_name = "headless",
         .value_name = "mode",
         .accept_value = [&](StringView value) {
@@ -2179,7 +2179,7 @@ ErrorOr<void> Application::launch_services()
         // between the preflight and an apply above, none of them may persist this session, even if
         // an earlier store already migrated. Otherwise, we would keep writing to a vetoed database.
         if (cookies_outcome != Database::MigrationOutcome::Success || hsts_outcome != Database::MigrationOutcome::Success || storage_outcome != Database::MigrationOutcome::Success || downloads_outcome != Database::MigrationOutcome::Success || indexed_db_outcome != Database::MigrationOutcome::Success || service_workers_outcome != Database::MigrationOutcome::Success) {
-            warnln("Browsing database was created by a newer Lockedemus version; cookies, web storage, IndexedDB databases, service worker registrations, caches of the Cache API, HSTS policies and unfinished downloads will not be persisted this session");
+            warnln("Browsing database was created by a newer Owlguard version; cookies, web storage, IndexedDB databases, service worker registrations, caches of the Cache API, HSTS policies and unfinished downloads will not be persisted this session");
             cookies_outcome = Database::MigrationOutcome::DatabaseTooNew;
             hsts_outcome = Database::MigrationOutcome::DatabaseTooNew;
             storage_outcome = Database::MigrationOutcome::DatabaseTooNew;
@@ -2390,7 +2390,7 @@ void Application::system_facts_arrived(SystemFacts const& facts)
     // RequestServer leaves curl's TLS configuration alone in this case, rather than corrupt memory, but the user can only
     // fix it by rebuilding Ladybird.
     if (facts.openssl.has_value() && facts.openssl->curl_uses_another_openssl()) {
-        warnln("The system's curl uses OpenSSL {}, but Lockedemus was built against OpenSSL {}. Rebuild Lockedemus against the system's OpenSSL.",
+        warnln("The system's curl uses OpenSSL {}, but Owlguard was built against OpenSSL {}. Rebuild Owlguard against the system's OpenSSL.",
             *facts.openssl->curl_version, facts.openssl->linked_version);
         display_openssl_mismatch(*facts.openssl);
     }

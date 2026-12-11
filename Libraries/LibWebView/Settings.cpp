@@ -139,7 +139,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::ShowAdvancedDebugMenu,
         .name = "debug.ui.show_advanced_debug_menu"sv,
         .title = "Show Debug menu"sv,
-        .description = "Show the Debug menu, with tools for inspecting Lockedemus itself."sv,
+        .description = "Show the Debug menu, with tools for inspecting Owlguard itself."sv,
         .default_value = false,
         .array_element_type = {},
     },
@@ -227,7 +227,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::OfferToTrustSelfSignedCertificates,
         .name = "security.certificates.offer_to_trust_self_signed"sv,
         .title = "Offer to trust self-signed certificates"sv,
-        .description = "When a site presents a self-signed certificate, ask whether to trust it until Lockedemus is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
+        .description = "When a site presents a self-signed certificate, ask whether to trust it until Owlguard is closed, instead of refusing to connect. Meant for local and development servers: on a public site, a self-signed certificate may mean someone is intercepting the connection."sv,
         .default_value = false,
         .array_element_type = {},
     },
@@ -235,7 +235,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::OfferToTrustInvalidCertificates,
         .name = "security.certificates.offer_to_trust_invalid"sv,
         .title = "Offer to trust any certificate that fails verification"sv,
-        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Lockedemus doesn't trust. Any of these may mean someone is intercepting the connection."sv,
+        .description = "Also ask for certificates that fail verification for any other reason, such as one that has expired, was issued for another site, or comes from an issuer Owlguard doesn't trust. Any of these may mean someone is intercepting the connection."sv,
         .default_value = false,
         .array_element_type = {},
         .depends_on = ConfigVariableID::OfferToTrustSelfSignedCertificates,
@@ -261,8 +261,8 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
     {
         .id = ConfigVariableID::AppLock,
         .name = "security.app_lock"sv,
-        .title = "Lock Lockedemus with Touch ID"sv,
-        .description = "Ask for Touch ID or your Mac password when Lockedemus opens, and after it has been in the background for a while."sv,
+        .title = "Lock Owlguard with Touch ID"sv,
+        .description = "Ask for Touch ID or your Mac password when Owlguard opens, and after it has been in the background for a while."sv,
         .default_value = true,
         .array_element_type = {},
     },
@@ -270,7 +270,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::AppLockMinutes,
         .name = "security.app_lock_minutes"sv,
         .title = "Lock after this many minutes in the background"sv,
-        .description = "Minutes that Lockedemus can stay in the background before it asks for Touch ID again."sv,
+        .description = "Minutes that Owlguard can stay in the background before it asks for Touch ID again."sv,
         .default_value = 15,
         .array_element_type = {},
     },
@@ -287,7 +287,7 @@ static auto const& CONFIG_VARIABLE_DEFINITIONS = *new Array<ConfigVariableDefini
         .id = ConfigVariableID::YouTubeTools,
         .name = "youtube.tools"sv,
         .title = "YouTube tools"sv,
-        .description = "On YouTube, add Lockedemus tools: start videos in HD, scroll-wheel volume, cinema mode, snapshots, repeat, picture filters, and options to hide comments and related videos. Open them with the keyhole button in the video player or View > YouTube Tools."sv,
+        .description = "On YouTube, add Owlguard tools: start videos in HD, scroll-wheel volume, cinema mode, snapshots, repeat, picture filters, and options to hide comments and related videos. Open them with the keyhole button in the video player or View > YouTube Tools."sv,
         .default_value = true,
         .array_element_type = {},
     },
@@ -848,7 +848,7 @@ Settings Settings::create(ByteString settings_path, Vector<String> platform_lang
 
     auto settings_json = read_json_file(settings.m_settings_path);
     if (settings_json.is_error()) {
-        warnln("Unable to read Lockedemus settings: {}", settings_json.error());
+        warnln("Unable to read Owlguard settings: {}", settings_json.error());
         return settings;
     }
 
@@ -1933,7 +1933,7 @@ void Settings::persist_settings()
 
     if (!m_settings_path.is_empty()) {
         if (auto result = write_settings_file(settings); result.is_error())
-            warnln("Unable to persist Lockedemus settings: {}", result.error());
+            warnln("Unable to persist Owlguard settings: {}", result.error());
     }
 
     if (on_persist)
