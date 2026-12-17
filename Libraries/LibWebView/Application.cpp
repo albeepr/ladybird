@@ -1344,7 +1344,7 @@ void Application::answer_extension_install(u64 request_id, bool accepted)
         show_extension_notice("Extension installed"_string, "The folder copy couldn’t be replaced. The extension may run after a restart. To retry now, open about:extensions."_string);
         return;
     case InstalledExtensionChange::AtNextStart:
-        show_extension_notice("Extension updated"_string, "The new version starts when Ladybird restarts."_string);
+        show_extension_notice("Extension updated"_string, "The new version starts when Owlguard restarts."_string);
         return;
     case InstalledExtensionChange::ReloadNow:
         (void)unload_extension(answer.value().id);
