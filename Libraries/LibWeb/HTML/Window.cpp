@@ -40,7 +40,6 @@
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/HTML/DocumentState.h>
-#include <LibWeb/HTML/EventHandler.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/External.h>
 #include <LibWeb/HTML/HTMLEmbedElement.h>
@@ -69,7 +68,7 @@
 #include <LibWeb/HTML/WindowProxy.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Internals/Internals.h>
-#include <LibWeb/Layout/Viewport.h>
+#include <LibWeb/Layout/Node.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/BoxViews.h>
@@ -77,7 +76,7 @@
 #include <LibWeb/RequestIdleCallback/IdleDeadline.h>
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/Speech/SpeechSynthesis.h>
-#include <LibWeb/ViewTransition/ViewTransition.h>
+#include <LibWeb/WebExtensions/ExtensionAPI.h>
 #include <LibWeb/WebIDL/AbstractOperations.h>
 #include <LibWeb/WebIDL/Promise.h>
 #include <LibWebCommon/Infra/CharacterTypes.h>
@@ -85,7 +84,7 @@
 namespace Web::Bindings {
 
 // Defined on the Rust side, see Bindings/Rust/src/html/environments.rs.
-extern "C" void web_html_initialize_window_web_interfaces(GC::Cell* realm_execution_context, Wrappable* internals);
+extern "C" void web_html_initialize_window_web_interfaces(GC::Cell* realm_execution_context, Wrappable* internals, bool process_hosts_extension_pages);
 
 // Sets up the web interfaces of the window in the realm of a realm execution context from
 // create_a_new_javascript_realm(), whose global object is a wrapper of the window.
@@ -94,7 +93,7 @@ WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window& window,
     GC::Ptr<Internals::Internals> internals;
     if (window.is_internals_object_exposed())
         internals = GC::Heap::the().allocate<Internals::Internals>(window);
-    web_html_initialize_window_web_interfaces(&realm_execution_context, internals.ptr());
+    web_html_initialize_window_web_interfaces(&realm_execution_context, internals.ptr(), WebExtensions::process_hosts_extension_pages());
     return {};
 }
 
@@ -433,7 +432,7 @@ WebIDL::ExceptionOr<Window::OpenedWindow> Window::window_open_steps_internal(Utf
             auto document = GC::Ref(*local_target_navigable.active_document());
             HTML::HTMLParser::the_end(document, HTML::HTMLParser::parserless_completion_token(document));
 
-            perform_url_and_history_update_steps(*local_target_navigable.active_document(), url_record.release_value());
+            perform_url_and_history_update_steps(*local_target_navigable.active_document(), url_record.release_value(), {}, HistoryHandlingBehavior::Replace, SameDocumentNavigationKind::URLAndHistoryUpdateOfCreation);
         }
 
         // 5. Otherwise, navigate targetNavigable to urlRecord using sourceDocument, with referrerPolicy set to referrerPolicy and exceptionsEnabled set to true.
@@ -1470,9 +1469,8 @@ GC::Ref<CSS::CSSStyleProperties> Window::get_computed_style(DOM::Element& elemen
         // NB: View transition pseudo-elements only ever originate from the document element and only ::view-transition-group() and its descendants can be affected by update_pseudo_element_styles().
         if (type.has_value()
             && element.is_document_element()
-            && first_is_one_of(type.value().type(), CSS::PseudoElement::ViewTransitionGroup, CSS::PseudoElement::ViewTransitionImagePair, CSS::PseudoElement::ViewTransitionOld, CSS::PseudoElement::ViewTransitionNew)
-            && element.document().active_view_transition()) {
-            (void)element.document().active_view_transition()->update_pseudo_element_styles();
+            && first_is_one_of(type.value().type(), CSS::PseudoElement::ViewTransitionGroup, CSS::PseudoElement::ViewTransitionImagePair, CSS::PseudoElement::ViewTransitionOld, CSS::PseudoElement::ViewTransitionNew)) {
+            element.document().update_view_transition_pseudo_element_styles();
         }
     }
 

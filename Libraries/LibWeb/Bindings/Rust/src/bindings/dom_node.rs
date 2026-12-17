@@ -9,6 +9,8 @@
 //! the bindings, libweb_rust::dom::bindings.
 
 use core::ffi::c_void;
+use core::marker::PhantomData;
+use core::ops::Deref;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
@@ -21,7 +23,7 @@ use libweb_rust::dom::bindings::{
     PreInsertValidity,
 };
 use libweb_rust::dom::node::NodeCell;
-use libweb_rust::dom::node_class::NodeClassId;
+use libweb_rust::dom::node_class::{NodeClass, NodeClassId, NodeSubclass, node_classes};
 use libweb_rust::dom::qualified_name;
 
 use crate::bindings::conversions::{CppInterface, ToJs};
@@ -32,7 +34,7 @@ use crate::bindings::pending_exception::take_pending_exception;
 use crate::bindings::services::web_bindings_take_hook_exception;
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::wrapper::wrap_wrappable_in_realm;
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::webidl::promise::{SimpleExceptionType, simple_exception_value};
 
 /// A node that a binding runs on, receives or returns, as the start of its cell.
@@ -40,8 +42,36 @@ use crate::webidl::promise::{SimpleExceptionType, simple_exception_value};
 /// NB: A DomNode lives only on the stack, where the conservative scan recognizes the start of the node's cell and
 ///     keeps the node alive, as it does for a GC::Ref<DOM::Node> in C++. Nothing that the collector does not scan holds
 ///     one.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DomNode(NonNull<NodeCell>);
+#[repr(transparent)]
+pub(crate) struct DomNode<Class = node_classes::Node>(NonNull<NodeCell>, PhantomData<Class>);
+
+impl<Class> Clone for DomNode<Class> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<Class> Copy for DomNode<Class> {}
+
+impl<Class> PartialEq for DomNode<Class> {
+    #[inline(always)]
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<Class> Eq for DomNode<Class> {}
+
+impl<Class: NodeSubclass> Deref for DomNode<Class> {
+    type Target = DomNode<Class::Parent>;
+
+    #[inline(always)]
+    fn deref(&self) -> &Self::Target {
+        // SAFETY: The handles of a node of every class have the same layout, and the node is of the parent class too.
+        unsafe { &*core::ptr::from_ref(self).cast() }
+    }
+}
 
 impl DomNode {
     /// The node whose cell starts at `cell`.
@@ -51,7 +81,7 @@ impl DomNode {
     /// `cell` must be the start of a live node.
     #[inline(always)]
     pub(crate) unsafe fn from_cell(cell: &NodeCell) -> Self {
-        Self(NonNull::from(cell))
+        Self(NonNull::from(cell), PhantomData)
     }
 
     #[inline(always)]
@@ -73,7 +103,7 @@ impl DomNode {
     /// `node` must be null or the start of a live node.
     #[inline(always)]
     pub(crate) unsafe fn from_ptr(node: *mut c_void) -> Option<Self> {
-        NonNull::new(node.cast()).map(Self)
+        NonNull::new(node.cast()).map(|node| Self(node, PhantomData))
     }
 
     /// The node of the class `class`, or of one that descends from it, that the object wraps, if it is a wrapper of
@@ -84,13 +114,20 @@ impl DomNode {
         // SAFETY: The wrappable slot of a platform object holds a live Bindings::Wrappable, which its wrapper keeps
         //         alive.
         let class_id = unsafe { dom_bindings::node_class_id_of_wrappable(wrappable) };
-        class_id.is_a(class).then(|| Self(wrappable.cast()))
+        class_id.is_a(class).then(|| Self(wrappable.cast(), PhantomData))
+    }
+
+    #[inline(always)]
+    pub(crate) fn downcast<Class: NodeClass>(self) -> Option<DomNode<Class>> {
+        // SAFETY: A DomNode holds a live node, see above.
+        let class_id = unsafe { dom_bindings::node_class_id_of_wrappable(self.0.cast()) };
+        class_id.is_a(Class::ID).then_some(DomNode(self.0, PhantomData))
     }
 }
 
 // SAFETY: Visits the node in place, which keeps it where it is, as the list that holds the handle cannot be rewritten.
 //         A sequence of nodes that a binding returns holds them in a MarkedVec while their wrappers are made.
-unsafe impl Trace for DomNode {
+unsafe impl<Class> Trace for DomNode<Class> {
     fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         // SAFETY: A DomNode holds a live node, see above.
         unsafe { visitor.visit_foreign_cell(self.0.cast()) };
@@ -120,6 +157,17 @@ pub(crate) fn this_node(
         }
     }
     this_is_not_a_node(vm, this_value, name, identifier, check_type)
+}
+
+#[inline(always)]
+pub(crate) fn this_node_of_class<Class: NodeClass>(
+    vm: &Vm,
+    name: &str,
+    identifier: &str,
+    check_type: SecurityCheckType,
+) -> ThrowCompletionOr<(DomNode<Class>, Gc<Realm>)> {
+    let (node, realm) = this_node(vm, Class::ID, name, identifier, check_type)?;
+    Ok((DomNode(node.0, PhantomData), realm))
 }
 
 #[cold]
@@ -154,7 +202,7 @@ pub(crate) fn to_dom_node(vm: &Vm, value: Value, class: NodeClassId, name: &str)
 /// The wrapper of the node in the wrapper world of the realm of the call context, which the first call for that world
 /// creates. Only a node without a wrapper in the main world, or one wrapped in another world, takes a call into C++.
 #[inline(always)]
-pub(crate) fn wrap_node(cx: &CallContext, node: DomNode) -> Gc<Object> {
+pub(crate) fn wrap_node(cx: &BrandedCallContext<'_>, node: DomNode) -> Gc<Object> {
     // SAFETY: A node is a live Bindings::Wrappable.
     unsafe { wrap_wrappable(cx, NonNull::from(node.cell()).cast()) }
 }
@@ -168,10 +216,8 @@ pub(crate) fn wrap_node_in_realm(realm: Gc<Realm>, node: &NodeCell) -> Gc<Object
 /// The HTMLCollection rooted at `this` with the filter `filter`, which `this` keeps, and so returns each time, as the
 /// attributes of the HTML elements that return a collection with the [SameObject] extended attribute do.
 #[inline(always)]
-pub(crate) fn kept_collection(this: &DomNode, cx: &CallContext, filter: CollectionFilter) -> CppInterface {
-    // SAFETY: The node is live, a collection with the filter is one a node of its interface keeps, and the bindings
-    //         run on the main thread.
-    let collection = unsafe { dom_bindings::kept_collection(this.cell(), filter) };
+pub(crate) fn kept_collection(this: &DomNode, cx: &BrandedCallContext<'_>, filter: CollectionFilter) -> CppInterface {
+    let collection = dom_bindings::kept_collection(cx, this.cell(), filter);
     // SAFETY: The node keeps the collection alive, a Bindings::GCAllocatedWrappable whose wrapper is a wrapper of an
     //         HTMLCollection.
     unsafe { CppInterface::from_wrapper(wrap_wrappable(cx, collection)) }
@@ -185,7 +231,7 @@ pub(crate) fn kept_collection(this: &DomNode, cx: &CallContext, filter: Collecti
 ///
 /// `wrappable` must be the start of the cell of a live Bindings::Wrappable.
 #[inline(always)]
-pub(crate) unsafe fn wrap_wrappable(cx: &CallContext, wrappable: NonNull<c_void>) -> Gc<Object> {
+pub(crate) unsafe fn wrap_wrappable(cx: &BrandedCallContext<'_>, wrappable: NonNull<c_void>) -> Gc<Object> {
     // SAFETY: Guaranteed by the caller.
     unsafe { wrap_wrappable_in_realm(cx.vm(), cx.realm(), wrappable) }
 }
@@ -198,7 +244,7 @@ pub(crate) unsafe fn wrap_wrappable(cx: &CallContext, wrappable: NonNull<c_void>
 /// `wrappable` must be null or the start of the cell of a live Bindings::GCAllocatedWrappable that implements the
 /// interface that the IDL names where the value is used.
 #[inline(always)]
-pub(crate) unsafe fn wrapped_cpp_object(cx: &CallContext, wrappable: *mut c_void) -> Option<CppInterface> {
+pub(crate) unsafe fn wrapped_cpp_object(cx: &BrandedCallContext<'_>, wrappable: *mut c_void) -> Option<CppInterface> {
     let wrappable = NonNull::new(wrappable)?;
     // SAFETY: Guaranteed by the caller.
     Some(unsafe { CppInterface::from_wrapper(wrap_wrappable(cx, wrappable)) })
@@ -207,38 +253,34 @@ pub(crate) unsafe fn wrapped_cpp_object(cx: &CallContext, wrappable: *mut c_void
 /// The current global object's associated Document, in which the constructors of the node interfaces create their
 /// nodes.
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#concept-document-window
-pub(crate) fn current_global_object_associated_document(cx: &CallContext) -> DomNode {
+pub(crate) fn current_global_object_associated_document(cx: &BrandedCallContext<'_>) -> DomNode {
     // NB: The global object is a Window, as the node interfaces are exposed only to Window.
     let document = realm_window_associated_document(cx.realm());
     // SAFETY: LibWeb returns the live associated Document of the Window.
     unsafe { DomNode::from_ptr(document) }.expect("a Window has an associated Document")
 }
 
-/// The elements that the legacy factory functions of HTML create.
 #[derive(Clone, Copy)]
 #[repr(u8)]
-pub(crate) enum LegacyFactoryFunctionElement {
+pub(crate) enum HTMLElementLocalName {
     Audio = 0,
-    Image = 1,
-    Option = 2,
+    Body = 1,
+    Head = 2,
+    Html = 3,
+    Image = 4,
+    Option = 5,
+    Title = 6,
 }
 
 unsafe extern "C" {
     /// Creates an element given the document, the local name of the element, and the HTML namespace.
-    fn web_dom_create_element_for_legacy_factory_function(
-        document: *mut c_void,
-        element: LegacyFactoryFunctionElement,
-    ) -> *mut c_void;
+    fn web_dom_create_an_html_element(document: *mut c_void, element: HTMLElementLocalName) -> *mut c_void;
 }
 
-/// The result of creating an element given the document, the local name of the element, and the HTML namespace, as a
-/// legacy factory function of HTML creates it. https://dom.spec.whatwg.org/#concept-create-element
-pub(crate) fn create_element_for_legacy_factory_function(
-    document: DomNode,
-    element: LegacyFactoryFunctionElement,
-) -> DomNode {
+/// https://dom.spec.whatwg.org/#concept-create-element
+pub(crate) fn create_an_html_element(document: DomNode, local_name: HTMLElementLocalName) -> DomNode {
     // SAFETY: The document is live.
-    let element = unsafe { web_dom_create_element_for_legacy_factory_function(document.as_ptr(), element) };
+    let element = unsafe { web_dom_create_an_html_element(document.as_ptr(), local_name) };
     // SAFETY: LibWeb returns a live element.
     unsafe { DomNode::from_ptr(element) }.expect("LibWeb creates an element")
 }
@@ -246,9 +288,13 @@ pub(crate) fn create_element_for_legacy_factory_function(
 /// Sets an attribute value for the element using the local name and the value, as the attribute's local name, which
 /// has no namespace and no prefix, is also its qualified name.
 /// https://dom.spec.whatwg.org/#concept-element-attributes-set-value
-pub(crate) fn set_an_attribute_value(element: DomNode, local_name: &str, value: Utf16String) {
-    // SAFETY: The element is live, and the bindings run on the main thread.
-    unsafe { dom_bindings::set_attribute(element.cell(), &Utf16String::from_utf8(local_name), value) };
+pub(crate) fn set_an_attribute_value(
+    element: DomNode,
+    cx: &BrandedCallContext<'_>,
+    local_name: &str,
+    value: Utf16String,
+) {
+    dom_bindings::set_attribute(cx, element.cell(), &Utf16String::from_utf8(local_name), value);
 }
 
 impl ConstructedCppObject for DomNode {
@@ -276,6 +322,7 @@ pub(crate) enum NodeOrDOMString {
 /// Runs `method`, a method of the ParentNode or ChildNode mixin that takes nodes and strings, on `this` with `nodes`.
 pub(crate) fn insert_nodes_or_strings(
     this: &DomNode,
+    cx: &BrandedCallContext<'_>,
     method: NodesOrStringsMethod,
     nodes: &[NodeOrDOMString],
 ) -> WebIdlResult<()> {
@@ -301,11 +348,11 @@ pub(crate) fn insert_nodes_or_strings(
         }
         // SAFETY: The node is live, the nodes and strings of the arguments live for the call, and the bindings run on
         //         the main thread.
-        unsafe { dom_bindings::insert_nodes_or_strings(this.cell(), method, &arguments[..nodes.len()]) }
+        unsafe { dom_bindings::insert_nodes_or_strings(cx, this.cell(), method, &arguments[..nodes.len()]) }
     } else {
         let arguments: Vec<NodeOrString> = nodes.iter().map(argument).collect();
         // SAFETY: As above.
-        unsafe { dom_bindings::insert_nodes_or_strings(this.cell(), method, &arguments) }
+        unsafe { dom_bindings::insert_nodes_or_strings(cx, this.cell(), method, &arguments) }
     };
     check_validity(validity)
 }

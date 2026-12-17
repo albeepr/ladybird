@@ -12,20 +12,20 @@ use core::ops::Deref;
 use core::ptr::NonNull;
 
 use ak::{Utf16String, Utf16StringUnits};
-use encoding_rs::UTF_8;
 use libjs_rust::api::{
     ArrayBuffer, ArrayBufferShared, Gc, MarkedVec, Object, Realm, ThrowCompletionOr, Trace, TypedArrayKind, Value, Vm,
     create_typed_array_on_buffer,
 };
 
 use super::file::File;
+use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{BufferSource, ToJs, UsvString};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_if_abi, cell_into_abi};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise, ToWorldValue};
-use crate::bindings::{CallContext, WebIdlResult};
 use crate::encoding::text_decoder_stream::TextDecoderStream;
+use crate::encoding::utf8;
 use crate::streams::readable_stream::ReadableStream;
 use crate::streams::readable_stream_default_reader::ReadableStreamDefaultReader;
 
@@ -508,7 +508,7 @@ impl Blob {
     }
 
     // https://w3c.github.io/FileAPI/#dfn-type
-    pub(crate) fn r#type(&self, _: &CallContext) -> WebIdlResult<Utf16String> {
+    pub(crate) fn r#type(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
         Ok(self.r#type.clone())
     }
 
@@ -595,7 +595,7 @@ impl Blob {
     }
 
     // https://w3c.github.io/FileAPI/#dom-blob-stream
-    pub(crate) fn stream(&self, cx: &CallContext) -> WebIdlResult<Ref<ReadableStream>> {
+    pub(crate) fn stream(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Ref<ReadableStream>> {
         // The stream() method, when invoked, must return the result of calling get stream on this.
         Ok(web_blob_get_stream_of(cx.realm(), &self.raw_bytes()))
     }
@@ -606,13 +606,8 @@ impl Blob {
             // NB: UTF-8 decode the bytes.
             let bytes = array_buffer_of(bytes.raw());
             // SAFETY: Decoding the bytes neither runs script nor allocates a cell.
-            let text = unsafe {
-                BufferSource::ArrayBuffer(bytes).with_bytes(|bytes| {
-                    let (text, _) = UTF_8.decode_with_bom_removal(bytes);
-                    Utf16String::from_utf8(&text)
-                })
-            };
-            Ok(text.to_world_value(cx))
+            let text = unsafe { BufferSource::ArrayBuffer(bytes).with_bytes(utf8::decode_for_js) }?;
+            Ok(text.to_js(cx)?.to_world_value(cx))
         }))
     }
 

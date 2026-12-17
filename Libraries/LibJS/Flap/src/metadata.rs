@@ -29,7 +29,7 @@ pub enum ParameterMode {
     InOut,
 }
 
-/// One `Value` of an operation's `Op::Values` record.
+/// One `Value` of the `op::NameValues` record of an operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlowPathField {
     /// The name of the bytecode field that holds the operand.
@@ -40,7 +40,7 @@ pub struct SlowPathField {
     pub optional: bool,
 }
 
-/// The variable-length input operands that end an `Op::Values` record.
+/// The variable-length input operands that end an `op::NameValues` record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlowPathArray {
     /// The name of the bytecode field that holds the operands.
@@ -51,7 +51,7 @@ pub struct SlowPathArray {
     pub optional: bool,
 }
 
-/// The `Op::Values` record of an operation: one `Value` per scalar operand
+/// The `op::NameValues` record of an operation: one `Value` per scalar operand
 /// field in declaration order, followed by the variable-length operands.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SlowPathLayout {
@@ -64,14 +64,14 @@ pub struct SlowPathLayout {
 /// The control word every form returns is the runtime's `SlowPathControl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlowPathAbi {
-    /// `AsmSlowPathResult f(VM*, u32 pc, Op::Name const*, Value inputs...)`,
+    /// `AsmSlowPathResult f(VM*, u32 pc, op::Name const*, Value inputs...)`,
     /// where `AsmSlowPathResult` is `{ i64 control; u64 value; }` returned in
     /// two registers and `value` is the encoded output, if there is one.
     Scalar,
-    /// `i64 f(VM*, u32 pc, Op::Name const*, Op::Name::Values& outputs, Value inputs...)`,
+    /// `i64 f(VM*, u32 pc, op::Name const*, op::NameValues& outputs, Value inputs...)`,
     /// where the inputs include input/output operands.
     Mixed,
-    /// `i64 f(VM*, u32 pc, Op::Name const*, Op::Name::Values& values)`.
+    /// `i64 f(VM*, u32 pc, op::Name const*, op::NameValues& values)`.
     Record,
 }
 
@@ -103,7 +103,7 @@ impl SlowPathLayout {
     }
 
     pub fn new(op: &InstructionDefinition) -> Self {
-        // Match the generated Op::Values record: one Value per scalar operand,
+        // Match the generated op::NameValues record: one Value per scalar operand,
         // followed by the variable-length input operands. Non-value metadata
         // remains in the instruction and is not copied into this record.
         let mut layout = Self::default();
@@ -186,7 +186,6 @@ pub fn specialization_name(specialization: &Specialization) -> String {
 #[non_exhaustive]
 pub struct InstructionDefinition {
     pub name: String,
-    pub parent: String,
     pub fields: Vec<Field>,
     /// The instruction ends a basic block (`@terminator`).
     pub is_terminator: bool,
@@ -200,6 +199,12 @@ pub struct InstructionDefinition {
     /// The handler runs every opcode that has no handler of its own
     /// (`@fallback`).
     pub is_fallback: bool,
+}
+
+impl InstructionDefinition {
+    pub fn can_fall_through(&self) -> bool {
+        !self.is_terminator || self.falls_through
+    }
 }
 
 /// The encoding of a raw-bytes instruction: a primary opcode byte, or a prefix
@@ -356,7 +361,6 @@ pub fn parse_flap_metadata(source_name: &str, content: &str) -> Result<Vec<Instr
             .map_err(|message| ParseError::new(source_name, start_line, 1, format!("handler '{name}': {message}")))?;
         let mut op = InstructionDefinition {
             name: name.to_string(),
-            parent: "Instruction".to_string(),
             fields,
             is_terminator: has_annotation("@terminator"),
             falls_through: has_annotation("@fallthrough"),
@@ -653,6 +657,9 @@ impl SpecializationParser<'_> {
             }
             self.expect(",")?;
         }
+        if parameters.is_empty() {
+            return Err(self.error("a specialization requires at least one parameter"));
+        }
         Ok(parameters)
     }
 
@@ -682,15 +689,15 @@ fn try_field_type_info(ty: &str) -> Option<FieldType> {
             "Operand" => ("Operand", OPERAND_SIZE, "operand"),
             "Optional<Operand>" => ("Option<Operand>", OPERAND_SIZE, "optional_operand"),
             "Label" => ("Label", 4, "label"),
-            "Optional<Label>" => ("Option<Label>", 5, "optional_label"),
             "IdentifierTableIndex" => ("IdentifierTableIndex", 2, "u32_newtype"),
             "Optional<IdentifierTableIndex>" => ("Option<IdentifierTableIndex>", 2, "optional_u32_newtype"),
             "PropertyKeyTableIndex" => ("PropertyKeyTableIndex", 2, "u32_newtype"),
             "StringTableIndex" => ("StringTableIndex", 2, "u32_newtype"),
             "Optional<StringTableIndex>" => ("Option<StringTableIndex>", 2, "optional_u32_newtype"),
             "EnvironmentCoordinate" => ("EnvironmentCoordinate", 3, "env_coord"),
-            "Builtin" | "Completion::Type" | "IteratorHint" | "EnvironmentMode" | "PutKind" | "ArgumentsKind"
-            | "FunctionNamePrefix" => ("u8", 1, "u8"),
+            "Builtin" | "Completion::Type" | "GetIteratorMode" | "PutKind" | "ArgumentsKind" | "FunctionNamePrefix" => {
+                ("u8", 1, "u8")
+            }
             "Value" => ("u64", 8, "u64"),
             "PropertyLookupCacheIndex"
             | "ProfiledPropertyLookupCacheIndex"
@@ -698,9 +705,7 @@ fn try_field_type_info(ty: &str) -> Option<FieldType> {
             | "EnvironmentCoordinateCacheIndex"
             | "ObjectShapeCacheIndex" => ("u32", 2, "cache_index"),
             // NB: The sites of these are rare and they cannot share a slot, so they stay wide.
-            "TemplateObjectCacheIndex" | "ObjectPropertyIteratorCacheIndex" | "EnvironmentShapeCacheIndex" => {
-                ("u32", 4, "u32")
-            }
+            "TemplateObjectCacheIndex" | "ObjectPropertyIteratorCacheIndex" => ("u32", 4, "u32"),
             "ArithFeedbackIndex" | "CallFeedbackIndex" | "KeyedFeedbackIndex" | "ValueFeedbackIndex" => {
                 ("u16", 2, "u16")
             }
@@ -719,14 +724,6 @@ pub fn round_up(value: usize, align: usize) -> usize {
     value.checked_add(align - 1).expect("layout size overflow") & !(align - 1)
 }
 
-/// Returns the user-visible fields (excludes m_type, m_strict).
-pub fn user_fields(op: &InstructionDefinition) -> Vec<&Field> {
-    op.fields
-        .iter()
-        .filter(|f| f.name != "m_type" && f.name != "m_strict")
-        .collect()
-}
-
 fn count_field_index(op: &InstructionDefinition, array_field: &Field) -> Option<usize> {
     let plural = format!("{}_count", array_field.name);
     let singular = array_field.name.strip_suffix('s').map(|name| format!("{name}_count"));
@@ -738,14 +735,6 @@ fn count_field_index(op: &InstructionDefinition, array_field: &Field) -> Option<
 }
 
 fn validate_op(op: &mut InstructionDefinition) -> Result<(), String> {
-    if op.name == "Instruction" {
-        if !op.parent.is_empty() {
-            return Err("base op 'Instruction' cannot have a parent".to_string());
-        }
-    } else if op.parent != "Instruction" {
-        return Err(format!("op '{}' must derive directly from Instruction", op.name));
-    }
-
     let mut offset = 1usize;
     let mut field_offsets = HashMap::new();
     let array_indices = op
@@ -767,7 +756,7 @@ fn validate_op(op: &mut InstructionDefinition) -> Result<(), String> {
     }
 
     for field in &op.fields {
-        if field.is_array || field.name == "m_type" || field.name == "m_strict" {
+        if field.is_array {
             continue;
         }
         let info = try_field_type_info(&field.ty).expect("field types are checked while parsing");
@@ -823,11 +812,6 @@ pub struct OpLayout {
     pub minimum_size: usize,
 }
 
-/// Compute field offsets and total sizes for all opcodes.
-pub fn compute_layouts(ops: &[InstructionDefinition]) -> HashMap<String, OpLayout> {
-    ops.iter().map(|op| (op.name.clone(), op.layout.clone())).collect()
-}
-
 pub fn derive_specialized_instructions(
     ops: &[InstructionDefinition],
     specializations: &[Specialization],
@@ -851,7 +835,7 @@ pub fn derive_specialized_instructions(
         let mut fields = Vec::new();
         let mut parameters = HashMap::new();
 
-        for field in user_fields(op) {
+        for field in &op.fields {
             let source_name = field.name.strip_prefix("m_").unwrap_or(&field.name);
             let constraint = constraints.get(source_name).copied();
             let binding = match constraint {
@@ -875,7 +859,6 @@ pub fn derive_specialized_instructions(
 
         let mut definition = InstructionDefinition {
             name,
-            parent: "Instruction".to_string(),
             fields,
             is_terminator: op.is_terminator,
             falls_through: op.falls_through,
@@ -1017,7 +1000,7 @@ handler Second() { dispatch_next; }
             "test.flap",
             r#"
 specialize Add(rhs: Int32);
-specialize JumpIf(
+specialize JumpTrue(
     condition: Int32) as HotLoop;
 "#,
         )
@@ -1108,6 +1091,10 @@ specialize JumpLessThan(rhs: Int32);
     #[test]
     fn rejects_invalid_specialization_declarations() {
         for (source, message) in [
+            (
+                "specialize Add() as AddAlias;",
+                "a specialization requires at least one parameter",
+            ),
             ("specialize Add(rhs: Mystery);", "unknown specialization constraint"),
             ("specialize Add(rhs: Int32)", "unterminated specialization declaration"),
         ] {

@@ -17,7 +17,6 @@ use libjs_rust::api::{Trace, Vm};
 use super::data_transfer::DataTransfer;
 use super::drag_data_store::{DragDataStore, Mode};
 use crate::bindings::WebIdlResult;
-use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::event_target::{CppEvent, UIEventKind};
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
@@ -94,11 +93,9 @@ impl DragEvent {
     }
 }
 
-/// The DragEvent of Document.createEvent("dragevent"), which has no data transfer.
-#[unsafe(no_mangle)]
-pub(crate) extern "C" fn web_rust_initialize_drag_event_for_create_event(event: &LentCppCell<cpp_class::Event>) {
-    let vm = event.vm();
-    DragEvent::create(vm, CppEvent::from_lent(event), MouseEventData::default(), None, false);
+/// Makes the RustUIEvent the DragEvent of Document.createEvent("dragevent"), which has no data transfer.
+pub(crate) fn initialize_drag_event_for_create_event(vm: &Vm, event: CppEvent) {
+    DragEvent::create(vm, event, MouseEventData::default(), None, false);
 }
 
 impl DragEvent {
@@ -178,7 +175,7 @@ impl DragEvent {
 
     /// Steps 13 to 15 of firing a DND event, after the event was dispatched.
     /// https://html.spec.whatwg.org/multipage/dnd.html#fire-a-dnd-event
-    pub(super) fn finish(&self) {
+    pub(super) fn finish(&self, vm: &Vm) {
         let data_transfer = self.native_data_transfer();
 
         let store = data_transfer.store().expect("the drag event still has its data store");
@@ -195,7 +192,7 @@ impl DragEvent {
         drop(store);
 
         // 15. Break the association between dataTransfer and the drag data store.
-        data_transfer.disassociate_from_store();
+        data_transfer.disassociate_from_store(vm);
     }
 
     /// The value of the dropEffect attribute of the event's dataTransfer object.

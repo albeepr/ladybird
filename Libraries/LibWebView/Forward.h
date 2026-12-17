@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <AK/DistinctNumeric.h>
 #include <AK/Platform.h>
 #include <AK/Traits.h>
 #include <LibWebCommon/Forward.h>
@@ -41,7 +42,11 @@ class CookieJar;
 class DefaultBrowser;
 class DownloadStore;
 class Extension;
+class ExtensionBackgroundPage;
+class ExtensionPopup;
 class ExtensionRegistry;
+struct ExtensionInstallPrompt;
+struct ExtensionPermissionPrompt;
 class ExternalURLHandler;
 class FaviconStore;
 class FetchController;
@@ -60,7 +65,9 @@ class NetworkLoader;
 class OutOfProcessWebView;
 class NotificationBackend;
 class NotificationManager;
+class PageHost;
 class PageTranslation;
+class PartitionedRequestServerClient;
 class PictureInPictureManager;
 class RecordingNotificationBackend;
 class PictureInPictureWindow;
@@ -93,6 +100,7 @@ class WebUI;
 
 struct DownloadRecord;
 struct BrowserOptions;
+struct NavigationFrame;
 struct NavigationParams;
 struct NavigationPopulationResult;
 struct ChangingNavigable;
@@ -107,7 +115,14 @@ class WebContentPage;
 enum class AllowPOST : u8;
 enum class IsPrivate : u8;
 enum class MayReadLocalFile : u8;
+enum class ProfileOwnership : u8;
+enum class StartedInBrowserUI : u8;
 enum class UpdateCheckTrigger : u8;
+
+// Names a page, worker or navigation that loads the files of extensions. An ID is never given out twice, so that one of
+// a requester that is gone never names a newer one.
+AK_TYPEDEF_DISTINCT_ORDERED_ID(u64, ResourceRequesterID);
+WEBVIEW_API ResourceRequesterID next_resource_requester_id();
 
 }
 

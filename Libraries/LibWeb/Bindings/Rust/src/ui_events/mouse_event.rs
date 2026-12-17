@@ -15,10 +15,12 @@
 
 use core::cell::Cell;
 use core::ffi::c_void;
+use core::mem::offset_of;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
+use libweb_rust::dom::direct_getters::{Field, FieldKind, flag16};
 
 use super::event_modifier::EventModifierInit;
 use super::pointer_event::PointerEvent;
@@ -210,6 +212,21 @@ unsafe extern "C" fn mouse_event_which(owner: &InterfaceCell) -> u32 {
 }
 
 impl MouseEvent {
+    const DATA: usize = offset_of!(Self, data);
+    const MODIFIERS: usize = Self::DATA + offset_of!(MouseEventData, modifiers);
+    pub(crate) const MOVEMENT_X_GETTER: Field =
+        Field::new(Self::DATA + offset_of!(MouseEventData, movement_x), FieldKind::Float64);
+    pub(crate) const MOVEMENT_Y_GETTER: Field =
+        Field::new(Self::DATA + offset_of!(MouseEventData, movement_y), FieldKind::Float64);
+    pub(crate) const CTRL_KEY_GETTER: Field = flag16(Self::MODIFIERS, MODIFIER_CTRL);
+    pub(crate) const SHIFT_KEY_GETTER: Field = flag16(Self::MODIFIERS, MODIFIER_SHIFT);
+    pub(crate) const ALT_KEY_GETTER: Field = flag16(Self::MODIFIERS, MODIFIER_ALT);
+    pub(crate) const META_KEY_GETTER: Field = flag16(Self::MODIFIERS, MODIFIER_META);
+    pub(crate) const BUTTON_GETTER: Field =
+        Field::new(Self::DATA + offset_of!(MouseEventData, button), FieldKind::Int16);
+    pub(crate) const BUTTONS_GETTER: Field =
+        Field::new(Self::DATA + offset_of!(MouseEventData, buttons), FieldKind::Uint16);
+
     /// The MouseEvent that the object of `event`, a RustUIEvent of the mouse event kind, is.
     pub(crate) fn new(event: CppEvent, data: MouseEventData, is_pointer_event: bool) -> Self {
         Self {
@@ -510,6 +527,11 @@ impl MouseEvent {
         self.event.set_related_target(related_target_arg);
         Ok(())
     }
+}
+
+/// Makes the RustUIEvent a MouseEvent whose members have their initial values, for createEvent().
+pub(crate) fn initialize_mouse_event_for_create_event(vm: &Vm, event: CppEvent) {
+    MouseEvent::create(vm, event, MouseEventData::default());
 }
 
 /// Makes the RustUIEvent a MouseEvent with the state.

@@ -17,7 +17,7 @@ use crate::layout::ArenaHandle;
 use std::cell::{Cell, RefCell};
 
 mod clock;
-mod devtools;
+pub(crate) mod devtools;
 mod document_host;
 mod owner;
 pub(crate) use owner::{
@@ -26,7 +26,7 @@ pub(crate) use owner::{
 mod wait;
 
 pub use clock::hover::FfiHoverPlanInputs;
-pub(crate) use clock::hover::HoverPlan;
+pub(crate) use clock::hover::{HoverPlan, StandardCursor, standard_cursor_for_css_cursor};
 pub(crate) use clock::{ClockPlan, CommittedContent, CommittedFrame, LaneDelivery, SampledFrame};
 pub use document_host::DocumentHost;
 pub(crate) use document_host::OwedWorkPayment;
@@ -64,8 +64,7 @@ impl RenderState {
     ) -> Self {
         let owner::StateSeed { shared } = seed;
         let mut arena = Box::new(ArenaHandle::new());
-        let mut engine = Box::new(crate::css::style::StyleEngine::new());
-        engine.share_process_style(std::sync::Arc::clone(process_style));
+        let mut engine = Box::new(crate::css::style::StyleEngine::with_process_style(process_style));
         engine.share_style_layout_pool(style_layout_pool.clone());
         engine.share_element_random_base_values_exist(shared.element_random_base_values_exist);
         engine.share_declaration_block_versions(shared.declaration_block_versions);
@@ -185,6 +184,7 @@ impl RenderState {
                 has_deferred_element_style_inputs: engine.has_deferred_element_style_inputs(),
                 has_size_containers_needing_evaluation_after_layout: engine
                     .has_size_containers_needing_evaluation_after_layout(),
+                may_have_styles_decided_by_size_containers: engine.may_have_styles_decided_by_size_containers(),
             },
             arena: ArenaFacts {
                 layout_is_up_to_date_unless_built: arena.layout_is_up_to_date(false),
@@ -352,6 +352,7 @@ pub(crate) struct EngineFacts {
     pub(crate) has_pending_style_update: bool,
     pub(crate) has_deferred_element_style_inputs: bool,
     pub(crate) has_size_containers_needing_evaluation_after_layout: bool,
+    pub(crate) may_have_styles_decided_by_size_containers: bool,
 }
 
 /// What the arena answers of itself as a job or a frame leaves it, which a write to the engine or the arena may move (see
@@ -507,8 +508,9 @@ impl ArenaChange {
             Self::Layout(change) => (false, change.may_move_facts()),
             Self::Style(change) => (change.may_move_facts(), change.may_move_facts()),
             Self::Engine(write) => (write.may_move_facts(), write.may_move_facts()),
-            Self::DetachForRemoval(_)
-            | Self::ReinheritAnonymousDescendants(_)
+            // Detaching boxes may pin or release style records but stages no style input.
+            Self::DetachForRemoval(_) => (false, true),
+            Self::ReinheritAnonymousDescendants(_)
             | Self::ReinheritDisplayContentsText(_)
             | Self::RefreshFirstLetterStyles
             | Self::Rule { .. } => (true, true),
@@ -655,6 +657,10 @@ impl ChangeQueue {
             _ => {}
         }
         let (moves, change) = (self.moves.get(), change.moves());
+        // A write that may rebind a box ends the run of replaced paint facts we can coalesce for it.
+        if change.rows == RowWrite::Identities {
+            self.replaced_paint_facts_positions.borrow_mut().clear();
+        }
         self.moves.set(Moves {
             rows: moves.rows.max(change.rows),
             engine_facts: moves.engine_facts || change.engine_facts,
@@ -720,10 +726,8 @@ impl ChangeQueue {
         // Replaced content facts replace those of the same kind queued for the same box since the last write that may
         // rebind it. The earlier entry becomes a no-op rather than taking the new facts, as facts queued between them
         // may name the same box another way.
-        let mut positions = self.replaced_paint_facts_positions.borrow_mut();
-        if change.row_write() == RowWrite::Identities {
-            positions.clear();
-        } else if let ArenaChange::Paint(PaintChange::SetReplacedPaintFacts { target, facts }) = &change {
+        if let ArenaChange::Paint(PaintChange::SetReplacedPaintFacts { target, facts }) = &change {
+            let mut positions = self.replaced_paint_facts_positions.borrow_mut();
             let key = (*target, std::mem::discriminant(facts));
             if let Some(earlier) = positions.remove(&key) {
                 debug_assert!(
@@ -924,17 +928,10 @@ pub(crate) fn stack_has_room_for_render_job(tree_depth: u32) -> bool {
     const STACK_PER_TREE_LEVEL: usize = 16 * 1024;
     /// The stack a job on a render state takes beside its recursion through the tree, with room to spare.
     const STACK_BESIDE_RECURSION: usize = 1024 * 1024;
-    unsafe extern "C" {
-        safe fn web_current_thread_stack_base() -> usize;
-    }
-    thread_local! {
-        static STACK_BASE: Cell<usize> = const { Cell::new(0) };
-    }
-    let mut base = STACK_BASE.get();
-    if base == 0 {
-        base = web_current_thread_stack_base();
-        STACK_BASE.set(base);
-    }
+    // NB: Where the lowest address of the stack cannot be told, the job goes to the Render thread.
+    let Some(base) = ak::stack::lowest_address_of_this_thread() else {
+        return false;
+    };
     let here = 0u8;
     let free = std::ptr::from_ref(&here).addr().saturating_sub(base);
     usize::try_from(tree_depth)
@@ -1204,6 +1201,18 @@ mod tests {
             queued_facts(),
             [canvas(4), canvas(5)],
             "a write that may rebind the box keeps the facts before it"
+        );
+
+        queue.drain(|_| {});
+        queue.push(ArenaChange::DetachForRemoval(Box::new([1])), |_| {});
+        queue.set_aside();
+        push(element, canvas(6));
+        queue.queue_set_aside();
+        push(element, canvas(7));
+        assert_eq!(
+            queued_facts(),
+            [canvas(6), canvas(7)],
+            "a write put back after the first facts can also rebind the box"
         );
     }
 

@@ -32,12 +32,16 @@ use crate::layout::node_data::{
     pseudo_kind_of,
 };
 use crate::layout::node_facts;
+use crate::layout::parallel_layout::run_tree_build_jobs;
 use crate::layout::tree_builder::{
     ComputedContentType, ElementLayoutKind, FfiPseudoElement, PseudoElementDecision, PseudoElementFacts,
     node_kind_for_display, node_kind_for_element_box_kind, pseudo_element_decision, used_display_of_box,
 };
 use crate::layout::tree_update_marks::layout_tree_update_reuse_reason;
 use libcompositing_rust::node_slot_id::NodeSlotId;
+
+/// How deep boxes of elements can be nested, counting the viewport. The children of a box this deep get no boxes.
+const MAX_ELEMENT_BOX_DEPTH: u32 = 600;
 
 /// How far clearing the stale boxes of a node's subtree reaches: whether the node itself is cleared, and whether SVG
 /// resource boxes hanging under a box elsewhere survive (unbounded) or go when their box is inside the cleared root.
@@ -762,7 +766,7 @@ impl JobSlot {
 /// A thread of the pool waiting for a job that thread runs sleeps until one of these happens.
 // NB: The pool wakes its own sleeping threads for the work it is handed, but not one sleeping here.
 #[derive(Default)]
-struct JobProgress {
+pub(in crate::layout) struct JobProgress {
     count: std::sync::Mutex<u64>,
     changed: std::sync::Condvar,
 }
@@ -770,6 +774,13 @@ struct JobProgress {
 impl JobProgress {
     fn now(&self) -> u64 {
         *self.count.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A worker may be waiting here for a job run by the thread that started the build.
+    /// Always queue work before waking it, so it can find that work when it yields to Rayon.
+    pub(in crate::layout) fn spawn<'scope>(&self, scope: &rayon::Scope<'scope>, job: impl FnOnce() + Send + 'scope) {
+        scope.spawn(move |_| job());
+        self.note_from_outside_pool();
     }
 
     fn note_from_outside_pool(&self) {
@@ -811,8 +822,9 @@ impl DispatchJob for JobDispatch<'_, '_> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push_back(slot.clone());
         let (engine, arena, shared, slot) = (self.engine, self.arena, self.shared, slot.clone());
-        self.scope.spawn(move |_| slot.run(engine, arena, shared));
-        self.shared.progress.note_from_outside_pool();
+        shared
+            .progress
+            .spawn(self.scope, move || slot.run(engine, arena, shared));
     }
 }
 
@@ -828,6 +840,7 @@ pub(crate) struct DeferredRoot {
     /// What the job's walk starts from as far as counters go, or none where the box is in the top layer or SVG resource
     /// content, whose counters are resolved after the commit.
     counter_frame: Option<CounterFrame>,
+    element_boxes_above: u32,
     /// Which stretch of the lists of what the job's walk found is of the rows below this box, and which of the job's
     /// splices are of the boxes below it.
     outputs: std::ops::Range<OutputLengths>,
@@ -837,9 +850,8 @@ pub(crate) struct DeferredRoot {
 }
 
 /// What every job of one build shares: whether it may make more jobs.
-#[derive(Clone)]
 struct ForkBudget {
-    jobs_left: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    jobs_left: std::sync::atomic::AtomicUsize,
     threads: usize,
     splits: ListSplits,
 }
@@ -861,16 +873,6 @@ impl ForkBudget {
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |left| left.checked_sub(count),
-            )
-            .is_ok()
-    }
-
-    fn take_job(&self) -> bool {
-        self.jobs_left
-            .fetch_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |left| left.checked_sub(1),
             )
             .is_ok()
     }
@@ -905,6 +907,7 @@ enum PrecedingBox {
 pub(crate) struct Planner<'a> {
     engine: &'a RetainedState,
     arena: &'a LayoutNodeArena,
+    shared: &'a JobShared<'a>,
     tree: PlanTree,
     events: Vec<PlanEvent>,
     stale_subtrees: Vec<(StyleNodeID, StaleSubtreeScope)>,
@@ -917,26 +920,20 @@ pub(crate) struct Planner<'a> {
     preceding_content_start: usize,
     /// Whether the plan gives a box to a node that had none bound, which places a box outside every rebuild root.
     places_boxes_of_unbound_nodes: bool,
-    /// The style of the box the plan is for the descendants of.
-    root_style: Option<ComputedValuesView<'a>>,
-    /// The parent of the text the document's writing suggestion is shown in, if it shows one.
-    writing_suggestion_parent: Option<StyleNodeID>,
     /// Whether the walk is building the document's top layer members, rather than skipping them where they are.
     layout_top_layer: bool,
     /// Whether the walk is inside an `<svg>`, and not inside a `<foreignObject>` in it.
     has_svg_root: bool,
-    /// Whether the next element the walk plans is the root of a mask or clip path resource.
-    layout_svg_mask_or_clip_path: bool,
+    /// Whether the next element is an SVG resource root planned with `has_svg_root` forced on.
+    layout_svg_resource_with_forced_root: bool,
     /// Whether the next element the walk plans is the root of a pattern resource.
     layout_svg_pattern: bool,
     /// The latest box planned for each SVG resource element, which its element is bound to once committed.
     latest_resource_boxes: crate::css::style::fast_hash::FastMap<StyleNodeID, NodeSlotId>,
-    /// The rows the build is building the children of, above the plan's root, which is the last of them.
-    enclosing_ancestor_rows: &'a [NodeSlotId],
-    root_row: NodeSlotId,
+    element_boxes_above_walk: u32,
+    in_svg_resource_content: bool,
     /// Whether the walk is inside SVG content, a `<foreignObject>` included.
     inside_svg_content: bool,
-    fork_budget: Option<ForkBudget>,
     /// Where the walk hands the jobs it makes, where threads run them while it goes on.
     dispatch: Option<&'a dyn DispatchJob>,
     batch: Option<ChildListBatch>,
@@ -970,7 +967,7 @@ pub(crate) struct Planner<'a> {
     last_kept_entry: Option<u32>,
     kept_entries: Vec<(u32, NodeSlotId)>,
     answered_own_marks: Vec<StyleNodeID>,
-    counters: CounterWalk,
+    counters: CounterWalk<'a>,
     /// Whether the walk is in the subtree of a top layer member or of SVG resource content, whose counters are resolved
     /// after the commit, one owner at a time.
     resolves_counters_after_commit: bool,
@@ -1050,11 +1047,12 @@ pub(crate) struct ListWindow {
 }
 
 impl<'a> Planner<'a> {
-    fn new(engine: &'a RetainedState, arena: &'a LayoutNodeArena, counters: CounterWalk) -> Self {
+    fn new(engine: &'a RetainedState, arena: &'a LayoutNodeArena, shared: &'a JobShared<'a>) -> Self {
         Self {
             engine,
             arena,
-            tree: PlanTree::default(),
+            shared,
+            tree: PlanTree::new(shared.claims.clone()),
             events: Vec::new(),
             stale_subtrees: Vec::new(),
             answered_marks: Vec::new(),
@@ -1063,17 +1061,14 @@ impl<'a> Planner<'a> {
             preceding_content: Vec::new(),
             preceding_content_start: 0,
             places_boxes_of_unbound_nodes: false,
-            root_style: None,
-            writing_suggestion_parent: None,
             layout_top_layer: false,
             has_svg_root: false,
-            layout_svg_mask_or_clip_path: false,
+            layout_svg_resource_with_forced_root: false,
             layout_svg_pattern: false,
             latest_resource_boxes: Default::default(),
-            enclosing_ancestor_rows: &[],
-            root_row: NodeSlotId::INVALID,
+            element_boxes_above_walk: 0,
+            in_svg_resource_content: false,
             inside_svg_content: false,
-            fork_budget: None,
             dispatch: None,
             batch: None,
             jobs: Vec::new(),
@@ -1095,7 +1090,11 @@ impl<'a> Planner<'a> {
             last_kept_entry: None,
             kept_entries: Vec::new(),
             answered_own_marks: Vec::new(),
-            counters,
+            counters: CounterWalk::new(
+                &shared.counter_ids,
+                shared.removes_stale_counters_sets,
+                shared.resolves_counters,
+            ),
             resolves_counters_after_commit: false,
             restarts_counters_at_next_owner: false,
             content: ContentPlan {
@@ -1166,6 +1165,10 @@ impl<'a> Planner<'a> {
         self.tree.current_parent()
     }
 
+    fn element_boxes_open(&self) -> u32 {
+        self.element_boxes_above_walk + self.tree.open_element_boxes()
+    }
+
     /// Starts planning below the box `node` stands in for: the rows below it are numbered in pre-order below a name of
     /// their own.
     fn start_stand_in(&mut self) {
@@ -1218,7 +1221,7 @@ impl<'a> Planner<'a> {
         let planned = self.tree.node(node);
         let parent = planned.parent();
         // NB: The parent of a row placed in a child list planned again may be an anonymous box the list had before.
-        planned.has_fact(box_fact::DERIVED_ON_COMMIT) || parent == self.root_row || self.in_unit_list
+        planned.has_fact(box_fact::DERIVED_ON_COMMIT) || parent == self.shared.root_row || self.in_unit_list
     }
 
     /// Lists what the commit does for `node`, the principal box of `element` the walk just placed, with `record`, whose
@@ -1351,9 +1354,7 @@ impl<'a> Planner<'a> {
             );
             if threads > 1 {
                 fork_budget = Some(ForkBudget {
-                    jobs_left: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(
-                        threads * ForkBudget::JOBS_PER_THREAD,
-                    )),
+                    jobs_left: std::sync::atomic::AtomicUsize::new(threads * ForkBudget::JOBS_PER_THREAD),
                     threads,
                     splits: if arena.forces_parallel_layout() {
                         ListSplits::FORCED
@@ -1363,10 +1364,9 @@ impl<'a> Planner<'a> {
                 });
             }
         }
-        let claims = super::ChunkClaims::new(arena.chunk_count(), context.free_slots);
         let shared = JobShared {
-            claims: claims.clone(),
-            fork_budget: fork_budget.clone(),
+            claims: super::ChunkClaims::new(arena.chunk_count(), context.free_slots),
+            fork_budget,
             writing_suggestion_parent: arena
                 .writing_suggestion()
                 .and_then(|suggestion| engine.text_parent(suggestion.text)),
@@ -1379,7 +1379,7 @@ impl<'a> Planner<'a> {
             removes_stale_counters_sets: !(is_document && unit.is_none()) && !arena.has_no_counters(),
             resolves_counters: !engine.holds_no_records_affecting_generated_content() || !arena.has_no_counters(),
         };
-        let makes_jobs = fork_budget.is_some();
+        let makes_jobs = shared.fork_budget.is_some();
         let (mut plan, own_pre_order_extent) =
             crate::layout::parallel_layout::in_tree_build_job_scope(arena, engine, makes_jobs, |scope| {
                 let dispatch = scope.map(|scope| JobDispatch {
@@ -1388,24 +1388,18 @@ impl<'a> Planner<'a> {
                     arena,
                     shared: &shared,
                 });
-                let counters = CounterWalk::new(
-                    shared.counter_ids.clone(),
-                    shared.removes_stale_counters_sets,
-                    shared.resolves_counters,
-                );
-                let mut planner = Planner::new(engine, arena, counters);
+                let mut planner = Planner::new(engine, arena, &shared);
                 planner.dispatch = dispatch.as_ref().map(|dispatch| dispatch as &dyn DispatchJob);
-                planner.fork_budget = fork_budget;
                 planner.unit = unit;
                 if unit.is_some() {
                     planner.unit_element = Some(identity);
                 }
-                planner.tree = PlanTree::new(claims);
                 planner.has_svg_root = context.has_svg_root;
-                planner.enclosing_ancestor_rows = shared.enclosing_ancestor_rows;
-                planner.root_row = root;
-                planner.writing_suggestion_parent = shared.writing_suggestion_parent;
-                planner.root_style = shared.root_style;
+                planner.element_boxes_above_walk = shared
+                    .enclosing_ancestor_rows
+                    .iter()
+                    .filter(|&&row| !node_facts::has_flag(arena.data(row), NodeFlag::Anonymous))
+                    .count() as u32;
                 let is_svg_row = |row: NodeSlotId| {
                     let kind = arena.data(row).kind.get();
                     node_facts::kind_is_svg_content(kind)
@@ -1454,7 +1448,9 @@ impl<'a> Planner<'a> {
                         {
                             continue;
                         }
-                        if planner.has_unrendered_flat_tree_ancestor(member) {
+                        if planner.has_unrendered_flat_tree_ancestor(member)
+                            || planner.layout_parent_holds_no_children(member)
+                        {
                             planner
                                 .stale_subtrees
                                 .push((member, StaleSubtreeScope::InclusiveBoundedToRoot));
@@ -1479,7 +1475,7 @@ impl<'a> Planner<'a> {
                         content_visibility: summary.map_or(0, |summary| summary.content_visibility),
                         publishes_no_pseudo_element_records: engine.publishes_no_pseudo_element_records(identity),
                         may_change_counters: summary.is_none_or(|summary| summary.may_change_counters),
-                        has_style_containment: planner
+                        has_style_containment: shared
                             .root_style
                             .is_some_and(crate::painting::style_queries::has_style_containment),
                     };
@@ -1502,7 +1498,7 @@ impl<'a> Planner<'a> {
                     planner.answered_marks.push(identity);
                 }
                 let own_pre_order_extent = planner.finish_stand_in();
-                planner.run_jobs_left(&shared);
+                planner.run_jobs_left();
                 (planner.into_plan(), own_pre_order_extent)
             });
         plan.take_job_results(&shared);
@@ -1558,7 +1554,7 @@ impl<'a> Planner<'a> {
             && (self.engine.first_dom_child(element).is_some() || self.engine.shadow_root_of(element).is_some())
             && !self.inside_svg_content
             && !self.has_svg_root
-            && !self.layout_svg_mask_or_clip_path
+            && !self.layout_svg_resource_with_forced_root
             && !self.layout_svg_pattern
             && !self.layout_top_layer
             && kind != NodeKind::InlineNode
@@ -1580,7 +1576,10 @@ impl<'a> Planner<'a> {
         let job = match batch.job {
             Some(job) if batch.roots_left > 0 => job,
             _ => {
-                if !self.fork_budget.as_ref().is_some_and(ForkBudget::take_job) {
+                let Some(budget) = &self.shared.fork_budget else {
+                    return false;
+                };
+                if !budget.take_jobs(1) {
                     return false;
                 }
                 self.jobs.push(DeferredJob {
@@ -1595,6 +1594,7 @@ impl<'a> Planner<'a> {
         batch.job = Some(job);
         batch.roots_left -= 1;
         self.batch = Some(batch);
+        let element_boxes_above = self.element_boxes_open();
         let roots = &mut self.jobs[job as usize].roots;
         let root = roots.len() as u32;
         roots.push(DeferredRoot {
@@ -1603,6 +1603,7 @@ impl<'a> Planner<'a> {
             element,
             descendant_facts,
             counter_frame,
+            element_boxes_above,
             outputs: Default::default(),
             splices: 0..0,
             pre_order_size: 0,
@@ -1650,18 +1651,17 @@ impl<'a> Planner<'a> {
 
     /// Runs the jobs of the walk that no other thread took, on this thread, once the walk is done: the newest first
     /// where the walk handed them on, as the threads of the pool take the oldest first.
-    fn run_jobs_left(&mut self, shared: &JobShared<'_>) {
+    fn run_jobs_left(&mut self) {
         self.seal_jobs_from(0);
-        let slots: Vec<std::sync::Arc<JobSlot>> = self
+        let slots = self
             .jobs
             .iter()
-            .map(|job| job.slot.clone().expect("every job is sealed"))
-            .collect();
-        let (engine, arena) = (self.engine, self.arena);
+            .map(|job| job.slot.as_ref().expect("every job is sealed"));
+        let (engine, arena, shared) = (self.engine, self.arena, self.shared);
         if self.dispatch.is_some() || crate::layout::parallel_layout::tree_build_jobs_run_reversed() {
-            slots.iter().rev().for_each(|slot| slot.run(engine, arena, shared));
+            slots.rev().for_each(|slot| slot.run(engine, arena, shared));
         } else {
-            slots.iter().for_each(|slot| slot.run(engine, arena, shared));
+            slots.for_each(|slot| slot.run(engine, arena, shared));
         }
         // NB: The thread that started the build is none of the pool's, so it cannot take work from the pool as it waits
         //     for the jobs it handed on, and the pool gets to the tasks of jobs this thread ran only once it has nothing
@@ -1701,19 +1701,8 @@ impl<'a> Planner<'a> {
                     arena,
                     shared,
                 });
-                let counters = CounterWalk::new(
-                    shared.counter_ids.clone(),
-                    shared.removes_stale_counters_sets,
-                    shared.resolves_counters,
-                );
-                let mut planner = Planner::new(engine, arena, counters);
+                let mut planner = Planner::new(engine, arena, shared);
                 planner.dispatch = dispatch.as_ref().map(|dispatch| dispatch as &dyn DispatchJob);
-                planner.tree = PlanTree::new(shared.claims.clone());
-                planner.fork_budget = shared.fork_budget.clone();
-                planner.writing_suggestion_parent = shared.writing_suggestion_parent;
-                planner.enclosing_ancestor_rows = shared.enclosing_ancestor_rows;
-                planner.root_row = shared.root_row;
-                planner.root_style = shared.root_style;
                 let mut roots = Vec::with_capacity(spec.roots.len());
                 for JobRoot {
                     mut root,
@@ -1723,6 +1712,7 @@ impl<'a> Planner<'a> {
                 } in spec.roots
                 {
                     let node = root.node;
+                    planner.element_boxes_above_walk = root.element_boxes_above;
                     planner.tree.push_stand_in(node, stand_in);
                     planner.tree.row_mut(node).ancestor_facts = ancestor_facts;
                     planner.tree.note_stand_in_math_layout_kind(node, math_layout_kind);
@@ -1756,7 +1746,7 @@ impl<'a> Planner<'a> {
                     root.pre_order_size = planner.finish_stand_in();
                     roots.push(root);
                 }
-                planner.run_jobs_left(shared);
+                planner.run_jobs_left();
                 (roots, planner.into_plan())
             });
         plan.take_job_results(shared);
@@ -1801,7 +1791,7 @@ impl<'a> Planner<'a> {
         let mut child_count = 0;
         // OPTIMIZATION: The walk goes along a long list once, into the list its runs or windows are cut from.
         let mut long_list = Vec::new();
-        if let Some(budget) = &self.fork_budget {
+        if let Some(budget) = &self.shared.fork_budget {
             let siblings = || std::iter::successors(first_child, |&child| next_child(child));
             let children_of_a_long_list = budget.splits.children_of_a_long_list();
             child_count = siblings().take(children_of_a_long_list).count();
@@ -1820,6 +1810,7 @@ impl<'a> Planner<'a> {
         }
         if may_split
             && self
+                .shared
                 .fork_budget
                 .as_ref()
                 .is_some_and(|budget| child_count >= budget.splits.children_to_plan_in_runs)
@@ -1827,7 +1818,7 @@ impl<'a> Planner<'a> {
         {
             // NB: The runs after the first are jobs.
         } else if !long_list.is_empty()
-            && !self.layout_svg_mask_or_clip_path
+            && !self.layout_svg_resource_with_forced_root
             && !self.layout_svg_pattern
             && !self.in_unit_list
         {
@@ -1850,7 +1841,7 @@ impl<'a> Planner<'a> {
     fn plan_children(&mut self, children: &[StyleNodeID]) {
         let enclosing_batch = self.batch.take();
         let first_job = self.jobs.len();
-        if let Some(budget) = &self.fork_budget
+        if let Some(budget) = &self.shared.fork_budget
             && children.len() >= budget.splits.children_to_split
         {
             let capacity = children
@@ -1879,7 +1870,7 @@ impl<'a> Planner<'a> {
     /// one to a job, whose boxes go after those of the runs before. Answers whether it did, or left the list to the
     /// caller to plan, where no such runs are found or no jobs are left.
     fn plan_dom_children_in_runs(&mut self, parent: StyleNodeID, children: &[StyleNodeID]) -> bool {
-        let Some(budget) = self.fork_budget.clone() else {
+        let Some(budget) = &self.shared.fork_budget else {
             return false;
         };
         let run_length = children
@@ -1907,6 +1898,8 @@ impl<'a> Planner<'a> {
             return false;
         }
         let node = self.current_parent();
+        let element_boxes_above =
+            self.element_boxes_open() - u32::from(!self.tree.node(node).has_flag(NodeFlag::Anonymous));
         self.plan_children(&children[..run_starts[0]]);
         let mut counter_frames = self.counter_frames_of_runs(children, &run_starts).into_iter();
         for (run, &start) in run_starts.iter().enumerate() {
@@ -1916,6 +1909,7 @@ impl<'a> Planner<'a> {
                     node,
                     children: Some(children[start..end].to_vec()),
                     counter_frame: counter_frames.next().expect("every run has a frame"),
+                    element_boxes_above,
                     element: parent,
                     descendant_facts: DescendantFacts {
                         construction_facts: 0,
@@ -1965,7 +1959,7 @@ impl<'a> Planner<'a> {
                 .map(Some)
                 .collect();
         }
-        let owners = crate::layout::parallel_layout::run_tree_build_jobs(arena, engine, runs, |run| {
+        let owners = run_tree_build_jobs(arena, engine, &self.shared.progress, runs, |run| {
             run.iter()
                 .copied()
                 .filter(|&child| child_list_child_may_change_counters(engine, arena, child))
@@ -2024,12 +2018,13 @@ impl<'a> Planner<'a> {
         let engine = self.engine;
         let arena = self.arena;
         let splits = self
+            .shared
             .fork_budget
             .as_ref()
             .map_or(ListSplits::DEFAULT, |budget| budget.splits);
         for window in children.chunks(splits.prepared_children_per_window) {
             let tasks: Vec<&[StyleNodeID]> = window.chunks(splits.prepared_children_per_task).collect();
-            let prepared = crate::layout::parallel_layout::run_tree_build_jobs(arena, engine, tasks, |task| {
+            let prepared = run_tree_build_jobs(arena, engine, &self.shared.progress, tasks, |task| {
                 task.iter()
                     .map(|&child| {
                         (child.text_index().is_none()).then(|| prepare_element(engine, arena, child, false, false))
@@ -2084,7 +2079,7 @@ impl<'a> Planner<'a> {
             return None;
         }
         let entry_top = arena.list_entry_top_row(row);
-        if !arena.is_in_child_list_of(entry_top, self.root_row) {
+        if !arena.is_in_child_list_of(entry_top, self.shared.root_row) {
             return None;
         }
         if arena.node_pre_order_label(entry_top) <= self.last_kept_label {
@@ -2106,6 +2101,11 @@ impl<'a> Planner<'a> {
         let Some((row, entry_top)) = self.keepable_row(element) else {
             return false;
         };
+        if self.tree.node(self.current_parent()).kind() == NodeKind::FieldSetBox
+            && self.engine.element_box_kind(element) == ElementBoxKind::Legend
+        {
+            return false;
+        }
         let backdrop = if is_top_layer_member {
             match self.keepable_backdrop_row(element, entry_top) {
                 Some(backdrop) => backdrop,
@@ -2139,7 +2139,7 @@ impl<'a> Planner<'a> {
                 self.engine,
                 arena,
                 element,
-                self.layout_svg_mask_or_clip_path,
+                self.layout_svg_resource_with_forced_root,
                 self.layout_svg_pattern,
             );
             let Some(style) = prepared.style else {
@@ -2252,7 +2252,7 @@ impl<'a> Planner<'a> {
             self.engine,
             self.arena,
             element,
-            self.layout_svg_mask_or_clip_path,
+            self.layout_svg_resource_with_forced_root,
             self.layout_svg_pattern,
         );
         assert_eq!(
@@ -2276,6 +2276,10 @@ impl<'a> Planner<'a> {
             && !marks.generated_content_changed(element)
             && !marks.list_item_changed(element)
             && arena.node_style_record_is_stamped(row)
+            // Keeping this box can also keep its grandchildren. Their marker wrappers
+            // depend on whether this box lays out its descendants in columns.
+            && arena.style_view(row).is_some_and(|style| node_facts::node_lays_out_in_columns(data, style))
+                == engine.published_style_view(element, None).is_some_and(|style| node_facts::node_lays_out_in_columns(data, style))
             && engine.shadow_root_of(element).is_none()
             && engine.element_construction_facts(element) & element_construction_fact::IS_IN_USER_AGENT_SHADOW_TREE == 0
             && engine.element_adjustment_facts(element)
@@ -2291,7 +2295,7 @@ impl<'a> Planner<'a> {
                 self.engine,
                 self.arena,
                 element,
-                self.layout_svg_mask_or_clip_path,
+                self.layout_svg_resource_with_forced_root,
                 self.layout_svg_pattern,
             )
         });
@@ -2371,21 +2375,21 @@ impl<'a> Planner<'a> {
             return self.plan_display_contents(element);
         }
         match layout_kind {
-            // Only direct mask and clip-path uses inherit this construction mode.
-            ElementLayoutKind::SvgMask | ElementLayoutKind::SvgClipPath => {
-                self.layout_svg_mask_or_clip_path = false;
+            // Only direct mask, clip-path and marker uses inherit this construction mode.
+            ElementLayoutKind::SvgMask | ElementLayoutKind::SvgClipPath | ElementLayoutKind::SvgMarker => {
+                self.layout_svg_resource_with_forced_root = false;
             }
             // Only the directly referenced pattern inherits this construction mode.
             ElementLayoutKind::SvgPattern => self.layout_svg_pattern = false,
             ElementLayoutKind::ContentReplacement | ElementLayoutKind::Normal => {}
         }
         let Some(PreparedBox {
-            kind,
+            mut kind,
             construction_facts,
             publishes_no_pseudo_element_records,
             has_style_containment,
             flags,
-            box_facts,
+            mut box_facts,
             payloads,
             style_facts,
             is_unbound,
@@ -2413,6 +2417,25 @@ impl<'a> Planner<'a> {
             self.stale_subtrees.push((element, StaleSubtreeScope::Inclusive));
             return;
         }
+        let parent = self.current_parent();
+        // https://html.spec.whatwg.org/multipage/rendering.html#rendered-legend
+        // If the element's box has a child box that matches the conditions in the list below, then the first such
+        // child box is the 'fieldset' element's rendered legend:
+        // The child is a legend element.
+        // The child's used value of 'float' is 'none'.
+        // The child's used value of 'position' is not 'absolute' or 'fixed'.
+        if box_kind == ElementBoxKind::Legend
+            && layout_kind == ElementLayoutKind::Normal
+            && box_facts & (box_fact::FLOATING | box_fact::ABSOLUTELY_POSITIONED) == 0
+            && self.tree.node(parent).kind() == NodeKind::FieldSetBox
+            && !self.tree.node(parent).has_fact(box_fact::HAS_RENDERED_LEGEND)
+        {
+            *self.tree.facts_mut(parent) |= box_fact::HAS_RENDERED_LEGEND;
+            // The 'display' property is expected to behave as if its computed value was blockified.
+            let display = display.blockified();
+            kind = crate::layout::tree_builder::node_kind_for_legend(display).expect("a rendered legend has a box");
+            box_facts = (box_facts & !box_fact::OF_DISPLAY) | box_facts_of_display(display) | box_fact::RENDERED_LEGEND;
+        }
         self.places_boxes_of_unbound_nodes |= is_unbound;
         let node = self.tree.push(PlanNode {
             style: Some(payloads),
@@ -2426,13 +2449,13 @@ impl<'a> Planner<'a> {
             self.tree.math_layout_kinds.insert(node, math_layout_kind);
         }
 
-        let parent = self.current_parent();
         let is_inline_outside = box_facts & box_fact::INLINE_OUTSIDE != 0;
         if type_facts
             & (element_adjustment_fact::IS_SVG_MASK_ELEMENT
                 | element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT
                 | element_adjustment_fact::IS_SVG_PATTERN_ELEMENT)
             != 0
+            || construction_facts & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0
         {
             self.latest_resource_boxes.insert(element, node);
         }
@@ -2543,8 +2566,10 @@ impl<'a> Planner<'a> {
         } = descendant_facts;
         let engine = self.engine;
         // NB: Only the child list of the box whose list the walk plans again keeps boxes, not those below it.
-        let enclosing_in_unit_list =
-            std::mem::replace(&mut self.in_unit_list, self.unit.is_some() && node == self.root_row);
+        let enclosing_in_unit_list = std::mem::replace(
+            &mut self.in_unit_list,
+            self.unit.is_some() && node == self.shared.root_row,
+        );
         let has_assigned_nodes = engine.assigned_node_count(element) != 0;
         let shadow_root = engine.shadow_root_of(element);
         let planned = self.tree.node(node);
@@ -2569,8 +2594,13 @@ impl<'a> Planner<'a> {
             .flatten();
         let is_table_column = table_display.is_some_and(|display| display.is_table_column());
         let is_table_column_group = table_display.is_some_and(|display| display.is_table_column_group());
+        let element_box_depth = self.element_boxes_open() + u32::from(flags & NodeFlag::Anonymous as u32 == 0);
+        let is_at_depth_limit = element_box_depth >= MAX_ELEMENT_BOX_DEPTH;
+        // The root of an SVG resource that a box at the limit references goes one level past it, with no children, so
+        // that the box is clipped or masked as one above it is.
+        let plans_svg_resources = element_box_depth <= MAX_ELEMENT_BOX_DEPTH;
         // NB: Neither the children nor the pseudo-elements of a box whose children are discarded get a box.
-        let children_are_discarded = content_visibility_hidden || is_table_column;
+        let children_are_discarded = content_visibility_hidden || is_table_column || is_at_depth_limit;
         let enclosing_in_column_group_list = std::mem::replace(&mut self.in_column_group_list, is_table_column_group);
         // https://w3c.github.io/mathml-core/#space-mspace
         // The mspace empty element represents a blank space of any desired size, as set by its attributes.
@@ -2631,7 +2661,8 @@ impl<'a> Planner<'a> {
             self.plan_pseudo_element(element, GENERATED_FOR_BEFORE, node, ChildPosition::Prepend, None);
         }
 
-        if children_are_discarded {
+        // A copy of SVG resource content that only the depth limit empties leaves the boxes of the other copies bound.
+        if content_visibility_hidden || is_table_column || (is_at_depth_limit && !self.in_svg_resource_content) {
             self.stale_subtrees
                 .push((element, StaleSubtreeScope::DescendantsBoundedToRoot));
         }
@@ -2674,7 +2705,7 @@ impl<'a> Planner<'a> {
                 // NB: Only the box's ::after and the box of a clip path it references go after its children here, and
                 //     the box's children are its own. A fieldset or button box wraps its whole child list once the list
                 //     is planned, which a run job's children would be left out of.
-                self.child_list_may_split = self.fork_budget.is_some()
+                self.child_list_may_split = self.shared.fork_budget.is_some()
                     && !self.in_unit_list
                     && !has_assigned_nodes
                     && !self.has_svg_root
@@ -2708,12 +2739,13 @@ impl<'a> Planner<'a> {
         }
 
         let svg_attributes = self.arena.style_node_svg_attribute_facts(element);
-        if svg_attributes.is_graphics_element {
+        if plans_svg_resources && svg_attributes.is_graphics_element {
             // NB: The box of an SVG resource a graphics element references is built again with the element's list.
             let in_unit_list = std::mem::take(&mut self.in_unit_list);
             self.plan_svg_resources(element, node, *svg_attributes);
             self.in_unit_list = in_unit_list;
-        } else if self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
+        } else if plans_svg_resources
+            && self.engine.element_adjustment_facts(element) & element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT != 0
             && let Some(clip_path) = self
                 .arena
                 .element_by_svg_reference(element, svg_attributes.clip_path_reference_atom)
@@ -2725,7 +2757,7 @@ impl<'a> Planner<'a> {
             // NB: A <clipPath> is clipped by the clipping path its own clip-path references.
             //     https://drafts.fxtf.org/css-masking/#ClipPathElement
             let in_unit_list = std::mem::take(&mut self.in_unit_list);
-            self.plan_svg_mask_or_clip_path(element, node, clip_path);
+            self.plan_svg_resource_with_forced_root(element, node, clip_path);
             self.in_unit_list = in_unit_list;
         }
         if can_have_children && !children_are_discarded && !self.has_svg_root && !plans_window {
@@ -2764,7 +2796,7 @@ impl<'a> Planner<'a> {
             {
                 self.events.push(PlanEvent::SplitFirstLetter(element));
             }
-            if self.writing_suggestion_parent == Some(element) {
+            if self.shared.writing_suggestion_parent == Some(element) {
                 self.events
                     .push(PlanEvent::CreateWritingSuggestionBoxes { element, node });
             }
@@ -2775,7 +2807,7 @@ impl<'a> Planner<'a> {
         if flags & NodeFlag::UsesButtonLayout as u32 != 0 {
             self.wrap_button_contents_if_needed(node);
         }
-        if may_reference_clip_path {
+        if may_reference_clip_path && plans_svg_resources {
             let atom = self
                 .arena
                 .style_node_svg_attribute_facts(element)
@@ -2955,13 +2987,13 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Plans the boxes of the SVG resources a graphics element's `mask`, `clip-path`, `fill` and `stroke` name, as
+    /// Plans the boxes of the SVG resources a graphics element's style names, as
     /// children of the element's box, `node`.
     fn plan_svg_resources(
         &mut self,
         referrer: StyleNodeID,
         node: NodeSlotId,
-        svg_attributes: crate::layout::svg_formatting_context::FfiSvgAttributeFacts,
+        svg_attributes: crate::layout::svg_formatting_context::SvgAttributeFacts,
     ) {
         let reference = |atom, required_fact: u32| {
             self.arena
@@ -2989,7 +3021,24 @@ impl<'a> Planner<'a> {
             ),
         ];
         for resource in masks.into_iter().flatten() {
-            self.plan_svg_mask_or_clip_path(referrer, node, resource);
+            self.plan_svg_resource_with_forced_root(referrer, node, resource);
+        }
+        let marker_fragments = [
+            svg_attributes.marker_start_reference_atom,
+            svg_attributes.marker_mid_reference_atom,
+            svg_attributes.marker_end_reference_atom,
+        ];
+        for (index, &fragment) in marker_fragments.iter().enumerate() {
+            // NB: Marker positions that reference the same fragment share one resource box.
+            if fragment == 0 || marker_fragments[..index].contains(&fragment) {
+                continue;
+            }
+            if let Some(marker) = self.arena.element_by_svg_reference(referrer, fragment)
+                && self.engine.element_construction_facts(marker) & element_construction_fact::IS_SVG_MARKER_ELEMENT
+                    != 0
+            {
+                self.plan_svg_resource_with_forced_root(referrer, node, marker);
+            }
         }
         let mut seen_content_elements: smallvec::SmallVec<[StyleNodeID; 2]> = smallvec::SmallVec::new();
         for pattern in patterns.into_iter().flatten() {
@@ -3017,12 +3066,12 @@ impl<'a> Planner<'a> {
         }
     }
 
-    /// Plans the box of `resource`, the `<mask>` or `<clipPath>` that `referrer` references, as a child of the box of
+    /// Plans the box of `resource`, the mask, clip path or marker `referrer` references, as a child of the box of
     /// `referrer`, `node`.
-    fn plan_svg_mask_or_clip_path(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
-        let enclosing_mode = self.layout_svg_mask_or_clip_path;
+    fn plan_svg_resource_with_forced_root(&mut self, referrer: StyleNodeID, node: NodeSlotId, resource: StyleNodeID) {
+        let enclosing_mode = self.layout_svg_resource_with_forced_root;
         let enclosing_has_svg_root = self.has_svg_root;
-        self.layout_svg_mask_or_clip_path = true;
+        self.layout_svg_resource_with_forced_root = true;
         self.has_svg_root = true;
         self.tree.open_parent(node);
         if !self.resource_box_is_being_built(resource) {
@@ -3031,7 +3080,7 @@ impl<'a> Planner<'a> {
         }
         self.tree.close_parent();
         self.has_svg_root = enclosing_has_svg_root;
-        self.layout_svg_mask_or_clip_path = enclosing_mode;
+        self.layout_svg_resource_with_forced_root = enclosing_mode;
     }
 
     /// Plans the box of the `<clipPath>` that `atom` names, which the `clip-path` of `element` or of one of its
@@ -3044,7 +3093,7 @@ impl<'a> Planner<'a> {
         };
         let in_unit_list = std::mem::take(&mut self.in_unit_list);
         let preceding_content_length = self.preceding_content.len();
-        self.plan_svg_mask_or_clip_path(element, node, clip_path);
+        self.plan_svg_resource_with_forced_root(element, node, clip_path);
         self.preceding_content.truncate(preceding_content_length);
         self.in_unit_list = in_unit_list;
     }
@@ -3053,9 +3102,11 @@ impl<'a> Planner<'a> {
     /// place in tree order: its counters are resolved after the commit.
     fn plan_svg_resource_content(&mut self, resource: StyleNodeID) {
         let enclosing = std::mem::replace(&mut self.resolves_counters_after_commit, true);
+        let enclosing_in_svg_resource_content = std::mem::replace(&mut self.in_svg_resource_content, true);
         self.restarts_counters_at_next_owner = true;
         self.plan_node(resource);
         self.restarts_counters_at_next_owner = false;
+        self.in_svg_resource_content = enclosing_in_svg_resource_content;
         self.resolves_counters_after_commit = enclosing;
     }
 
@@ -3066,7 +3117,7 @@ impl<'a> Planner<'a> {
             return self.tree.is_open_parent(node);
         }
         let row = self.arena.bound_row(resource);
-        !row.is_invalid() && (row == self.root_row || self.enclosing_ancestor_rows.contains(&row))
+        !row.is_invalid() && (row == self.shared.root_row || self.shared.enclosing_ancestor_rows.contains(&row))
     }
 
     /// Tells the document that a graphics element's box holds the content of an SVG resource, which it has to rebuild
@@ -3299,7 +3350,11 @@ impl<'a> Planner<'a> {
             } else {
                 references.after_clip_path_reference_atom
             };
+            // The box the pseudo-element's box goes in counts too, unless the walk is in its child list already.
+            let element_box_above = u32::from(!self.tree.is_open_parent(parent));
+            self.element_boxes_above_walk += element_box_above;
             self.plan_css_box_clip_path(element, node, atom);
+            self.element_boxes_above_walk -= element_box_above;
         }
     }
 
@@ -3318,7 +3373,7 @@ impl<'a> Planner<'a> {
     ) -> Option<u32> {
         use crate::layout::generated_content::{
             AccessibleText, ContentItem, ContentRecord, MarkerContent, content_is_normal, marker_content,
-            marker_counter_styles_in_use, resolve_content,
+            resolve_content,
         };
         let engine = self.engine;
         let arena = self.arena;
@@ -3334,11 +3389,11 @@ impl<'a> Planner<'a> {
         if shape.is_list_item_marker && content_is_normal(view.content_value()) {
             let list_item_style = list_item_style.expect("a list marker belongs to a list item box with a style");
             let content = marker_content(arena, tree_scope, view, list_item_style);
-            let counter_styles = marker_counter_styles_in_use(&content);
+            let shows_counter_value = content.shows_counter_value();
             self.content.records.push((
                 owner,
                 ContentRecord {
-                    counter_styles,
+                    shows_counter_value,
                     accessible_text: AccessibleText::Unchanged,
                 },
             ));
@@ -3363,11 +3418,7 @@ impl<'a> Planner<'a> {
                     None
                 }
                 MarkerContent::CounterStyle(counter_style) => {
-                    if !counter_style
-                        .as_deref()
-                        .unwrap_or(crate::css::counter_representation::decimal())
-                        .representation_is_constant()
-                    {
+                    if shows_counter_value {
                         self.report_list_item_counter_rendering(element);
                     }
                     let row = self.push_generated_text_row(element, generated_for);
@@ -3391,7 +3442,14 @@ impl<'a> Planner<'a> {
         if resolved.renders_list_item_counter_value {
             self.report_list_item_counter_rendering(element);
         }
-        let decision_makes_items = resolved.is_list && shape.decision != PseudoElementDecision::ContentReplacement;
+        // INTEROP: Other engines only generate a content list's text and quotes in ::before, ::after and ::marker. A
+        //          ::backdrop takes an image from `content`, but nothing else.
+        let generates_content = matches!(
+            generated_for,
+            GENERATED_FOR_BEFORE | GENERATED_FOR_AFTER | GENERATED_FOR_MARKER
+        ) || view.content_is_single_image();
+        let decision_makes_items =
+            generates_content && resolved.is_list && shape.decision != PseudoElementDecision::ContentReplacement;
         let flags_before_items = self.tree.node(node).flags();
         let mut rows = Vec::new();
         let mut is_pending = matches!(resolved.accessible_text, AccessibleText::Pending);
@@ -3433,7 +3491,7 @@ impl<'a> Planner<'a> {
             self.content.records.push((
                 owner,
                 ContentRecord {
-                    counter_styles: resolved.counter_styles,
+                    shows_counter_value: resolved.shows_counter_value,
                     accessible_text: resolved.accessible_text,
                 },
             ));
@@ -3759,7 +3817,7 @@ impl<'a> Planner<'a> {
         }
         // NB: A replaced box lays out the children of its shadow root in its first anonymous child, which is a list of
         //     the list, and may be its ::before box.
-        if node_facts::kind_is_replaced_box(self.tree.node(self.root_row).kind()) {
+        if node_facts::kind_is_replaced_box(self.tree.node(self.shared.root_row).kind()) {
             return None;
         }
         let arena = self.arena;
@@ -3773,7 +3831,7 @@ impl<'a> Planner<'a> {
             return None;
         }
         let entry_top = arena.list_entry_top_row(row);
-        if !arena.is_in_child_list_of(entry_top, self.root_row) {
+        if !arena.is_in_child_list_of(entry_top, self.shared.root_row) {
             return None;
         }
         if generated_for != GENERATED_FOR_MARKER && arena.node_pre_order_label(entry_top) <= self.last_kept_label {
@@ -3826,7 +3884,7 @@ impl<'a> Planner<'a> {
             .text_parent(text)
             .filter(|parent| parent.element_index().is_some())
             && !engine.publishes_no_pseudo_element_records(parent)
-            && self.holds_highlight_style(parent)
+            && self.engine.publishes_highlight_style(parent)
         {
             text_facts |= box_fact::PARENT_HOLDS_HIGHLIGHT_STYLE;
         }
@@ -3931,9 +3989,26 @@ impl<'a> Planner<'a> {
         false
     }
 
-    /// Whether the element published a record for a highlight pseudo-element.
-    fn holds_highlight_style(&self, element: StyleNodeID) -> bool {
-        element_holds_highlight_style(self.engine, element)
+    /// Whether the box that would hold `element` outside the top layer holds no children, as a replaced box or a table
+    /// column does. A top layer member there is not rendered.
+    /// https://github.com/w3c/csswg-drafts/issues/6939#issuecomment-1016671534
+    fn layout_parent_holds_no_children(&self, element: StyleNodeID) -> bool {
+        let mut ancestor = self.arena.flat_tree_parent(element);
+        while let Some(current) = ancestor {
+            let prepared = prepare_element(self.engine, self.arena, current, false, false);
+            let Some(style) = prepared.style else {
+                return false;
+            };
+            if style.display.is_contents() {
+                ancestor = self.arena.flat_tree_parent(current);
+                continue;
+            }
+            let Some(principal_box) = style.principal_box else {
+                return false;
+            };
+            return !kind_can_have_children(principal_box.kind, principal_box.flags) || style.display.is_table_column();
+        }
+        false
     }
 
     /// A text's contribution to what comes before later white space texts among its layout parent's boxes.
@@ -4031,7 +4106,7 @@ impl<'a> Planner<'a> {
                 ancestor = node.parent();
             }
             // Above the plan's root, the ancestors are rows of the tree.
-            let mut row = self.arena.data(self.root_row).parent.get();
+            let mut row = self.arena.data(self.shared.root_row).parent.get();
             while !row.is_invalid() {
                 match self.arena.data(row).kind.get() {
                     NodeKind::SVGTextBox | NodeKind::SVGTextPathBox => return true,
@@ -4089,20 +4164,9 @@ struct PseudoElementBoxShape {
     decision: PseudoElementDecision,
 }
 
-pub(crate) fn element_holds_highlight_style(engine: &RetainedState, element: StyleNodeID) -> bool {
-    crate::painting::selection::HighlightPseudoElement::ALL
-        .iter()
-        .any(|highlight| {
-            engine
-                .pseudo_published_style_record(element, highlight.pseudo_kind())
-                .is_some()
-        })
-        || !engine.pseudo_published_custom_highlight_records(element).is_empty()
-}
-
 /// What the walk reads of an element to plan its box, before it places anything: what the style mirror published for
 /// it, and what its row is stamped with. It depends on nothing the walk decided but whether the walk plans the
-/// content of an SVG mask, clip path or pattern, so the walk reads it for the children of a long child list ahead of
+/// content of an SVG resource, so the walk reads it for the children of a long child list ahead of
 /// placing them, on as many threads as it has.
 #[derive(Clone, Copy)]
 pub(crate) struct PreparedElement {
@@ -4185,13 +4249,13 @@ fn row_box_shape(arena: &LayoutNodeArena, row: NodeSlotId) -> Option<BoxShape> {
     })
 }
 
-/// Reads what the walk needs of `element` to plan its box, for a walk that plans the content of an SVG mask or clip
-/// path, or of an SVG pattern, as `layout_svg_mask_or_clip_path` and `layout_svg_pattern` say.
+/// Reads what the walk needs of `element` to plan its box. `layout_svg_resource_with_forced_root` and
+/// `layout_svg_pattern` select the construction mode for the root of an SVG resource.
 fn prepare_element(
     engine: &RetainedState,
     arena: &LayoutNodeArena,
     element: StyleNodeID,
-    layout_svg_mask_or_clip_path: bool,
+    layout_svg_resource_with_forced_root: bool,
     layout_svg_pattern: bool,
 ) -> PreparedElement {
     let inputs = engine.element_layout_inputs(element);
@@ -4205,7 +4269,14 @@ fn prepare_element(
     let summary = published.summary();
     let record = published.raw;
     let box_kind = inputs.box_kind;
-    let published_display = summary.display;
+    let mut published_display = summary.display;
+
+    if layout_svg_resource_with_forced_root
+        && inputs.construction_facts & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0
+    {
+        published_display = used_display_of_box(NodeKind::SVGMarkerBox, 0, published_display);
+    }
+
     let mut prepared_style = PreparedStyle {
         record,
         display: published_display,
@@ -4227,7 +4298,8 @@ fn prepare_element(
     let layout_kind = crate::layout::tree_builder::element_layout_kind(
         has_content_replacement,
         type_facts,
-        layout_svg_mask_or_clip_path,
+        construction_facts,
+        layout_svg_resource_with_forced_root,
         layout_svg_pattern,
     );
     prepared_style.layout_kind = layout_kind;
@@ -4248,6 +4320,7 @@ fn prepare_element(
         ElementLayoutKind::SvgMask => Some(NodeKind::SVGMaskBox),
         ElementLayoutKind::SvgClipPath => Some(NodeKind::SVGClipBox),
         ElementLayoutKind::SvgPattern => Some(NodeKind::SVGPatternBox),
+        ElementLayoutKind::SvgMarker => Some(NodeKind::SVGMarkerBox),
         ElementLayoutKind::Normal => match node_kind_for_element_box_kind(box_kind, kind_display, summary.appearance) {
             Some(NodeKind::ListItemBox) if uses_button_layout => Some(NodeKind::BlockContainer),
             kind => kind,
@@ -4260,7 +4333,7 @@ fn prepare_element(
         };
     };
     let publishes_no_pseudo_element_records = engine.publishes_no_pseudo_element_records(element);
-    let holds_highlight_style = !publishes_no_pseudo_element_records && element_holds_highlight_style(engine, element);
+    let holds_highlight_style = !publishes_no_pseudo_element_records && engine.publishes_highlight_style(element);
     let groups = published.payloads;
     let mut flags = node_facts::construction_flags(kind, false, construction_facts);
     // A media element renders the children of its shadow root, such as its controls.
@@ -4323,7 +4396,7 @@ fn prepare_element(
 }
 
 /// Whether a box of `kind`, with `flags`, holds the boxes of its children. See `node_facts::node_can_have_children`.
-fn kind_can_have_children(kind: NodeKind, flags: u32) -> bool {
+pub(crate) fn kind_can_have_children(kind: NodeKind, flags: u32) -> bool {
     match kind {
         NodeKind::BreakNode | NodeKind::WordBreakOpportunityNode => false,
         NodeKind::AudioBox | NodeKind::VideoBox => flags & NodeFlag::ReplacedBoxCanHaveChildren as u32 != 0,
@@ -4390,7 +4463,9 @@ struct JobRoot {
 struct JobShared<'a> {
     claims: super::ChunkClaims,
     fork_budget: Option<ForkBudget>,
+    /// The parent of the text the document's writing suggestion is shown in, if it shows one.
     writing_suggestion_parent: Option<StyleNodeID>,
+    /// The rows the build is building the children of, above the plan's root, which is the last of them.
     enclosing_ancestor_rows: &'a [NodeSlotId],
     root_row: NodeSlotId,
     /// The style of the box the build plans the descendants of, which the row standing in for it in a job shows.
@@ -4400,7 +4475,7 @@ struct JobShared<'a> {
     handed_on: std::sync::Mutex<std::collections::VecDeque<std::sync::Arc<JobSlot>>>,
     progress: JobProgress,
     /// Where the walks of the build name the counters they find, see `counter_walk.rs`.
-    counter_ids: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    counter_ids: std::sync::atomic::AtomicU32,
     /// Whether the walks list the owners that a build before stored a counters set for which they no longer need: none
     /// where the build resolves every owner of the document, or where no owner has a set.
     removes_stale_counters_sets: bool,

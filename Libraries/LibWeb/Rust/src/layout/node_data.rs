@@ -130,6 +130,41 @@ impl FfiNodeIdentity {
     }
 }
 
+/// The kinds of nodes that are not boxes, one bit per kind, which C++ reads: Unset, BreakNode, GeneratedTextNode,
+/// InlineNode, Node, TextNode and WordBreakOpportunityNode.
+pub const NON_BOX_NODE_KINDS: u64 =
+    (1u64 << 0) | (1u64 << 4) | (1u64 << 8) | (1u64 << 10) | (1u64 << 15) | (1u64 << 35) | (1u64 << 40);
+
+const _: () = {
+    let kinds = [
+        NodeKind::Unset,
+        NodeKind::BreakNode,
+        NodeKind::GeneratedTextNode,
+        NodeKind::InlineNode,
+        NodeKind::Node,
+        NodeKind::TextNode,
+        NodeKind::WordBreakOpportunityNode,
+    ];
+    let mut mask = 0u64;
+    let mut index = 0;
+    while index < kinds.len() {
+        mask |= 1 << kinds[index] as u8;
+        index += 1;
+    }
+    assert!(mask == NON_BOX_NODE_KINDS);
+};
+
+/// The values of ‘overflow’ that make a box other than the viewport a scroll container, one bit per keyword, which C++
+/// reads: auto, hidden and scroll.
+pub const SCROLL_CONTAINER_OVERFLOW_KEYWORDS: u8 = (1 << 0) | (1 << 2) | (1 << 3);
+
+const _: () = {
+    use crate::css::css_enums::overflow;
+    assert!(
+        SCROLL_CONTAINER_OVERFLOW_KEYWORDS == (1 << overflow::AUTO) | (1 << overflow::HIDDEN) | (1 << overflow::SCROLL)
+    );
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum NodeKind {
@@ -170,6 +205,7 @@ pub enum NodeKind {
     FrameSetBox = 39,
     /// A `<wbr>`, which gives the line a soft wrap opportunity.
     WordBreakOpportunityNode = 40,
+    SVGMarkerBox = 41,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -238,6 +274,8 @@ impl NodeFlag {
 #[repr(u8)]
 pub(crate) enum ElementFact {
     IsHtmlSelectElement = 1 << 0,
+    IsDropDownSelectElement = 1 << 1,
+    RendersFieldsetLegend = 1 << 2,
 }
 
 /// Facts a node takes from its ancestors. They are derived when the node is attached or its
@@ -258,6 +296,8 @@ pub(crate) enum AncestorFact {
     ParentLaysOutInColumns = 1 << 5,
     /// The parent lays out its children with a MathML layout algorithm.
     ParentUsesMathLayout = 1 << 6,
+    /// An ancestor establishes a multi-column container.
+    InsideMulticolContainer = 1 << 7,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -371,6 +411,10 @@ pub(crate) struct UnpublishedNodeFactsMut<'a> {
 }
 
 impl NodeData {
+    pub(crate) fn is_rendered_legend(&self) -> bool {
+        self.element_facts.get() & ElementFact::RendersFieldsetLegend as u8 != 0
+    }
+
     pub(super) fn unpublished_facts_mut(&mut self) -> UnpublishedNodeFactsMut<'_> {
         UnpublishedNodeFactsMut {
             fragment_cache_epoch: &mut self.fragment_cache_epoch,
@@ -385,6 +429,7 @@ impl NodeData {
 #[derive(Clone, PartialEq)]
 pub(crate) struct PaintNode {
     pub(crate) generation: u8,
+    pub(crate) is_rendered_legend: bool,
     pub(crate) kind: NodeKind,
     pub(crate) generated_for: u8,
     pub(crate) dom_paint_facts: u8,
@@ -408,6 +453,7 @@ impl Default for PaintNode {
     fn default() -> Self {
         Self {
             generation: 0,
+            is_rendered_legend: false,
             kind: NodeKind::Unset,
             generated_for: 0,
             dom_paint_facts: 0,
@@ -437,6 +483,7 @@ impl PaintNode {
     ) -> Self {
         Self {
             generation: data.slot_generation.get(),
+            is_rendered_legend: data.is_rendered_legend(),
             kind: data.kind.get(),
             generated_for: data.generated_for.get(),
             dom_paint_facts: data.dom_paint_facts.get(),

@@ -473,23 +473,6 @@ pub extern "C" fn layout_script_paintable_absolute_padding_box_rect(
     });
 }
 
-/// The offset by which scrolling, sticky positioning and anchor scroll shifts move the box, without its transforms.
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_script_offset_to_viewport_ignoring_transforms(
-    host: &DocumentHost,
-    slot: NodeSlotId,
-    viewport_mapping: FfiViewportMapping<'_>,
-    out: &mut FfiCssPixelPoint,
-) {
-    let viewport_mapping = viewport_mapping.resolve();
-    *out = read_rows(host, |arena| {
-        viewport_mapping
-            .mapping()
-            .offset_to_viewport_ignoring_transforms(arena, slot)
-    })
-    .into();
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn layout_script_paintable_absolute_border_box_rect(
     host: &DocumentHost,
@@ -647,29 +630,25 @@ pub extern "C" fn layout_script_auto_scroll_step(
 }
 
 /// The width and height that resizing the element whose box is in `slot` by its resizer sets in its style, as the
-/// pointer moves by `delta` from where it was pressed, given the size of the border box as the resize started. Answers
-/// false where the box has no committed box or does not resize.
+/// pointer moves by `delta` from where it was pressed, given the size of the border box as the resize started, or none
+/// where the box has no committed box or does not resize.
 /// https://drafts.csswg.org/css-ui#resize
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_script_resized_size(
+pub(crate) fn resized_size(
     host: &DocumentHost,
     slot: NodeSlotId,
-    initial_border_box_size: &FfiCssPixelSize,
-    delta: &FfiCssPixelPoint,
-    out: &mut FfiCssPixelSize,
-) -> bool {
+    initial_border_box_size: FfiCssPixelSize,
+    delta: CssPixelPoint,
+) -> Option<FfiCssPixelSize> {
     use crate::css::css_enums::{box_sizing, resize, writing_mode};
 
     read_rows(host, |rows| {
         if !rows.paintable_row_is_populated(slot) {
-            return false;
+            return None;
         }
-        let Some(style) = rows.node_style_if_live(slot) else {
-            return false;
-        };
+        let style = rows.node_style_if_live(slot)?;
         let resize = style.box_values().resize;
         if resize == resize::NONE {
-            return false;
+            return None;
         }
 
         let horizontal_writing_mode = style.writing_mode() == writing_mode::HORIZONTAL_TB;
@@ -714,8 +693,7 @@ pub extern "C" fn layout_script_resized_size(
             height -= padding.top + padding.bottom + style.border_top_width() + style.border_bottom_width();
         }
 
-        *out = FfiCssPixelSize { width, height };
-        true
+        Some(FfiCssPixelSize { width, height })
     })
 }
 
@@ -761,21 +739,14 @@ fn read_arena<R>(host: &DocumentHost, read: impl FnOnce(&mut crate::layout::Layo
     })
 }
 
-#[repr(C)]
-pub struct FfiRenderedTextView {
-    pub text: *const u16,
-    pub length_in_code_units: usize,
-}
-
 /// The text the rows of the text node whose primary row is `primary` render, which must be a live text row with a styled
 /// parent, on the document's thread.
 pub(crate) fn rendered_text_of_text_row(host: &DocumentHost, primary: NodeSlotId) -> Vec<u16> {
     // The rows carry the text each text row renders, unless the row waits for its text to be rendered again, which only
     // the render state does.
-    let from_rows = host.read_rows_with_rendered_text(
-        ScriptForcedRead::at_script_entry(&SCRIPT_ENTRY),
-        |rows, awaiting_render| crate::layout::text_queries::rendered_text_of_rows(rows, awaiting_render, primary),
-    );
+    let from_rows = host.read_rows_with_snapshot(ScriptForcedRead::at_script_entry(&SCRIPT_ENTRY), |snapshot, rows| {
+        crate::layout::text_queries::rendered_text_of_rows(rows, snapshot.text_awaiting_render(), primary)
+    });
     match from_rows {
         Some(text) => text,
         None => read_arena(host, |arena| crate::layout::text_queries::rendered_text(arena, primary)),
@@ -793,26 +764,12 @@ pub(crate) fn rendered_text_with_dom_offsets_of_text_row(
     })
 }
 
-/// The text the rows of the text node whose primary row is `primary` render, handed to `append`.
-///
-/// # Safety
-///
-/// `host` must be a live document host, on its document's thread, the primary and its fragments live text rows with
-/// styled parents, and `append` must copy the view synchronously.
+/// The text the rows of the text node whose primary row is `primary` render, as a raw `AK::Utf16String`
+/// representation for which the caller takes one reference. The primary and its fragments must be live text rows with
+/// styled parents, on the document's thread.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn layout_script_rendered_text(
-    host: &DocumentHost,
-    primary: NodeSlotId,
-    context: *mut c_void,
-    append: unsafe extern "C" fn(*mut c_void, FfiRenderedTextView),
-) {
-    let text = rendered_text_of_text_row(host, primary);
-    let view = FfiRenderedTextView {
-        text: text.as_ptr(),
-        length_in_code_units: text.len(),
-    };
-    // SAFETY: The text outlives the call, which copies it.
-    unsafe { append(context, view) };
+pub extern "C" fn layout_script_rendered_text(host: &DocumentHost, primary: NodeSlotId) -> usize {
+    ak::Utf16String::from_utf16(&rendered_text_of_text_row(host, primary)).into_raw()
 }
 
 /// The text the pseudo-element of kind `generated_for` on the element `style_node` resolved its generated content to

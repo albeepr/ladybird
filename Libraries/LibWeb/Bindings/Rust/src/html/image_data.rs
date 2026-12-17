@@ -6,6 +6,7 @@
 
 //! https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#imagedata
 
+use core::mem::offset_of;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
@@ -14,6 +15,7 @@ use libjs_rust::api::{
     create_typed_array_on_buffer, is_typed_array_out_of_bounds, make_typed_array_with_buffer_witness_record,
     typed_array_byte_length,
 };
+use libweb_rust::dom::direct_getters::{Field, FieldKind};
 
 use super::predefined_color_space::PredefinedColorSpace;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
@@ -63,6 +65,9 @@ fn can_hold_pixels(data: &TypedArrayBase, width: u32, height: u32) -> bool {
 }
 
 impl ImageData {
+    pub(crate) const WIDTH_GETTER: Field = Field::immutable(offset_of!(Self, width), FieldKind::Uint32);
+    pub(crate) const HEIGHT_GETTER: Field = Field::immutable(offset_of!(Self, height), FieldKind::Uint32);
+
     /// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#dom-imagedata
     pub(crate) fn construct_with_size(
         cx: &BrandedCallContext<'_>,
@@ -232,7 +237,7 @@ impl ImageData {
         // NB: Script of the world that created the data gets the array itself, and script of another world a copy of
         //     it in the realm of the call, as StoredValue::load() makes it, or an empty array if the buffer is detached,
         //     which the realm then keeps in place of the copy. Writes to a copy do not reach the pixels.
-        let data = cx.with_brand(|cx| self.data.load(cx).raw());
+        let data = self.data.load(cx).raw();
         if let Some(data) = data
             .is_object()
             .then(|| data.as_object().downcast::<TypedArrayBase>())
@@ -242,7 +247,7 @@ impl ImageData {
         }
         let buffer = ArrayBuffer::create(cx.vm(), cx.realm(), 0, ArrayBufferShared::No)?;
         let empty = create_typed_array_on_buffer(cx.vm(), cx.realm(), TypedArrayKind::Uint8ClampedArray, 0, buffer);
-        cx.with_brand(|cx| self.data.keep_in_place_of_clone(cx, empty.upcast::<Object>()));
+        self.data.keep_in_place_of_clone(cx, empty.upcast::<Object>());
         Ok(empty)
     }
 

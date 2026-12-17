@@ -15,12 +15,15 @@ use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::visitor::Visitor;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
+use crate::layout::object::Object;
 use crate::layout::value::Value;
-use crate::runtime::completion::ThrowCompletionOr;
+use crate::runtime::completion::{Must, ThrowCompletionOr};
 use crate::runtime::declarative_environment::{
-    BindingAndIndex, DECLARATIVE_ENVIRONMENT_METHODS, DeclarativeEnvironment,
+    BindingAndIndex, DECLARATIVE_ENVIRONMENT_METHODS, DeclarativeEnvironment, allocate_environment,
+    inline_binding_cell_sizes,
 };
 use crate::runtime::environment::{Environment, EnvironmentMethods};
+use crate::runtime::environment_shape::EnvironmentShape;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::module::Module;
@@ -39,6 +42,39 @@ unsafe impl Trace for IndirectBindings {
     fn trace<'c>(&'c self, visitor: &mut Visitor<'c>) {
         for indirect_binding in self.0.values() {
             indirect_binding.trace(visitor);
+        }
+    }
+}
+
+/// What reading an export of a module gives, which stays the same once ResolveExport has found it: a module namespace
+/// object, or the value that a binding has at the time.
+#[derive(Clone, Copy, Trace)]
+pub enum ExportTarget {
+    Namespace(Gc<Object>),
+    Binding {
+        environment: Gc<ModuleEnvironment>,
+        binding_index: usize,
+    },
+}
+
+impl ExportTarget {
+    /// The binding `binding_name`, which `environment` must hold itself.
+    pub fn binding(environment: Gc<ModuleEnvironment>, binding_name: &Utf16FlyString) -> Self {
+        let mut binding_index = None;
+        environment.has_binding(binding_name, Some(&mut binding_index)).must();
+        Self::Binding {
+            environment,
+            binding_index: binding_index.expect("the target module binds the name directly"),
+        }
+    }
+
+    pub fn value(self, vm: &Vm) -> ThrowCompletionOr<Value> {
+        match self {
+            Self::Namespace(namespace) => Ok(Value::from_object(namespace)),
+            Self::Binding {
+                environment,
+                binding_index,
+            } => environment.get_binding_value_direct(vm, binding_index),
         }
     }
 }
@@ -89,10 +125,24 @@ fn environment_of_module(module: Gc<Module>) -> Option<Gc<Environment>> {
 impl ModuleEnvironment {
     // 9.1.2.6 NewModuleEnvironment ( E ), https://tc39.es/ecma262/#sec-newmoduleenvironment
     pub fn create(vm: &Vm, outer_environment: Option<Gc<Environment>>) -> Gc<ModuleEnvironment> {
-        vm.heap().allocate(|_| ModuleEnvironment {
-            base: DeclarativeEnvironment::new(Self::CLASS, outer_environment),
-            indirect_bindings: GcRefCell::default(),
-        })
+        Self::create_with_shape(vm, outer_environment, None)
+    }
+
+    pub fn create_with_shape(
+        vm: &Vm,
+        outer_environment: Option<Gc<Environment>>,
+        shape: Option<Gc<EnvironmentShape>>,
+    ) -> Gc<ModuleEnvironment> {
+        allocate_environment(
+            vm,
+            Self {
+                base: DeclarativeEnvironment::new(Self::CLASS, outer_environment),
+                indirect_bindings: GcRefCell::default(),
+            },
+            shape,
+            &inline_binding_cell_sizes(size_of::<Self>()),
+            |environment| &environment.base,
+        )
     }
 
     // 9.1.1.5.1 GetBindingValue ( N, S ), https://tc39.es/ecma262/#sec-module-environment-records-getbindingvalue-n-s

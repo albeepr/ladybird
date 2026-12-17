@@ -22,7 +22,7 @@ use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject,
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::report_an_exception_to_global_object;
 use crate::bindings::promise::create_rejected_promise;
-use crate::bindings::realm_data::{is_of_another_world, wrapper_world_of};
+use crate::bindings::realm_data::is_of_another_world;
 use crate::bindings::world::{
     self, ArgumentValues, BrandedCallContext, CallbackArguments, StoredPromise, StoredValue, ToWorldValue,
 };
@@ -289,7 +289,12 @@ impl CallbackType {
         // 9. Prepare to run a callback with stored realm.
         let relevant_settings = match self.prepare_to_run(vm, realm, true) {
             Ok(relevant_settings) => relevant_settings,
-            Err(exception) => return (realm, Err(exception.throw(&CallContext::new(vm, realm)))),
+            Err(exception) => {
+                return (
+                    realm,
+                    Err(CallContext::new(vm, realm).with_brand(|cx| exception.throw(cx))),
+                );
+            }
         };
 
         verify_arguments_are_of_world_of_realm(vm, realm, this_argument, arguments);
@@ -384,7 +389,7 @@ impl CallbackType {
         // 8. Prepare to run a callback with stored settings.
         let relevant_settings = self
             .prepare_to_run(vm, realm, refuse_from_inactive_window)
-            .map_err(|exception| exception.throw(&CallContext::new(vm, realm)))?;
+            .map_err(|exception| CallContext::new(vm, realm).with_brand(|cx| exception.throw(cx)))?;
 
         // 9. Let X be O.
         let mut function = Value::from_object(object);
@@ -585,7 +590,7 @@ impl CallbackFunction {
         let relevant_settings = self
             .0
             .prepare_to_run(vm, realm, true)
-            .map_err(|exception| exception.throw(&CallContext::new(vm, realm)))?;
+            .map_err(|exception| CallContext::new(vm, realm).with_brand(|cx| exception.throw(cx)))?;
 
         verify_arguments_are_of_world_of_realm(vm, realm, Value::UNDEFINED, arguments);
 
@@ -861,12 +866,6 @@ impl PromiseCallbackFunction {
         self.0.as_ptr()
     }
 
-    /// The callback function value whose return type is a promise type that a C++ caller lends.
-    fn from_lent(callback: &LentCppCell<cpp_class::CallbackType>) -> Self {
-        // SAFETY: A lent callback is a live WebIDL::CallbackType.
-        Self(unsafe { CallbackType::from_raw(NonNull::from(callback).as_ptr().cast()) })
-    }
-
     /// The callback function value of a JS value, https://webidl.spec.whatwg.org/#js-callback-function
     pub(crate) fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
         CallbackType::from_js(vm, value).map(Self)
@@ -903,18 +902,6 @@ impl PromiseCallbackFunction {
     }
 }
 
-/// Invokes the callback function, whose return type is a promise type, without arguments and without a callback this
-/// value, https://webidl.spec.whatwg.org/#invoke-a-callback-function, for C++. Returns the WebIDL::Promise that it
-/// returns, or one rejected with what it throws.
-#[unsafe(no_mangle)]
-pub extern "C" fn web_webidl_invoke_promise_callback_without_arguments(
-    callback: &LentCppCell<cpp_class::CallbackType>,
-) -> *mut c_void {
-    let vm = Vm::of_this_thread();
-    let callback = PromiseCallbackFunction::from_lent(callback);
-    callback.invoke(vm, (), ()).raw().as_ptr().cast()
-}
-
 /// The Window that is the global object of the associated realm of the WebIDL::CallbackType, or null if it is not a
 /// Window, for C++, https://webidl.spec.whatwg.org/#dfn-associated-realm
 ///
@@ -927,17 +914,4 @@ pub unsafe extern "C" fn web_bindings_callback_associated_window(callback: *mut 
     let callback = unsafe { CallbackType::from_raw(callback) };
     window_from_global_object(callback.associated_realm().global_object())
         .map_or(core::ptr::null_mut(), |window| window.as_ptr())
-}
-
-/// The Web::Bindings::WrapperWorld of the associated realm of the WebIDL::CallbackType, for C++,
-/// https://webidl.spec.whatwg.org/#dfn-associated-realm
-///
-/// # Safety
-///
-/// `callback` must be a live WebIDL::CallbackType.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_bindings_callback_associated_wrapper_world(callback: *mut c_void) -> *mut c_void {
-    // SAFETY: The caller passes a live callback.
-    let callback = unsafe { CallbackType::from_raw(callback) };
-    wrapper_world_of(Vm::of_this_thread(), callback.associated_realm()).as_ptr()
 }

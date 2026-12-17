@@ -27,7 +27,7 @@ use crate::bindings::global_object::CppWindow;
 use crate::bindings::interface::{Interface, Ref, cell_from_abi, with_temporary_execution_context_and_callbacks};
 use crate::bindings::promise::{deferred_invoke, promise_from_abi};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::clipboard::clipboard::Clipboard;
 use crate::credential_management::credentials_container::CredentialsContainer;
 use crate::encrypted_media_extensions::algorithms::{
@@ -354,9 +354,13 @@ pub(crate) fn geolocation(this: &CppInterface, _: &BrandedCallContext<'_>) -> We
 
 /// https://w3c.github.io/pointerevents/#dom-navigator-maxtouchpoints
 pub(crate) fn max_touch_points(_: &CppInterface, _: &BrandedCallContext<'_>) -> WebIdlResult<i32> {
+    Ok(maximum_touch_points())
+}
+
+/// The maximum number of simultaneous touch contacts that the device supports.
+pub(crate) fn maximum_touch_points() -> i32 {
     // FIXME: Implement this for touch-capable devices.
-    // NB: Navigator::max_touch_points() answers the same for LibWeb's C++ code.
-    Ok(0)
+    0
 }
 
 /// https://html.spec.whatwg.org/multipage/interaction.html#dom-navigator-useractivation
@@ -474,7 +478,7 @@ pub(crate) fn webdriver(this: &CppInterface, _: &BrandedCallContext<'_>) -> WebI
 /// https://w3c.github.io/gamepad/#dom-navigator-getgamepads
 pub(crate) fn get_gamepads<'vm>(
     this: &CppInterface,
-    cx: &CallContext<'vm>,
+    cx: &BrandedCallContext<'vm>,
 ) -> WebIdlResult<MarkedVec<'vm, Option<Ref<Gamepad>>>> {
     let mut current_window = core::ptr::null_mut();
     // SAFETY: The Navigator is live, and LibWeb returns its live Window and the live current Window.

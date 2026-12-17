@@ -290,6 +290,10 @@ describe("in- and exports", () => {
         expectModulePassed("./namespace-re-export-entry.mjs");
     });
 
+    test("namespace reads see the current values of bindings", () => {
+        expectModulePassed("./namespace-live-bindings.mjs");
+    });
+
     test("import variable before import statement behaves as undefined and non mutable variable", () => {
         expectModulePassed("./accessing-var-import-before-decl.mjs");
     });
@@ -392,6 +396,7 @@ describe("scoping in modules", () => {
         expect(result.constantAssignmentThrows).toBeTrue();
         expect(result.classValues).toEqual([22, 3, 1]);
         expect(result.importedValues).toEqual([true, "object"]);
+        expect(result.bindingsByName).toEqual([11, 22, 3, "function", true, "object"]);
         expect(result.default).toBe("11,22");
     });
 

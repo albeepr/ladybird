@@ -59,6 +59,23 @@ mod members {
         );
     }
 
+    /// A new UIEvent whose type is the empty string and whose time stamp is `time_stamp`, for createEvent().
+    pub(crate) fn create_ui_event_for_create_event(time_stamp: f64) -> *mut c_void {
+        let r#type = Utf16String::default();
+        // SAFETY: The call borrows the type, and the view is null.
+        unsafe {
+            web_ui_events_ui_event_create_for_constructor(
+                r#type.raw_identity(),
+                false,
+                false,
+                false,
+                core::ptr::null_mut(),
+                0,
+                time_stamp,
+            )
+        }
+    }
+
     /// The UIEvent that the wrapper `this` wraps.
     #[inline(always)]
     fn event(this: &CppInterface) -> DomEvent {
@@ -91,7 +108,7 @@ mod members {
     /// https://w3c.github.io/uievents/#dom-uievent-inituievent
     pub(crate) fn init_ui_event(
         this: &CppInterface,
-        _: &BrandedCallContext<'_>,
+        cx: &BrandedCallContext<'_>,
         type_arg: Utf16String,
         bubbles_arg: bool,
         cancelable_arg: bool,
@@ -102,8 +119,7 @@ mod members {
         let this = event(this);
 
         // 1. If this’s dispatch flag is set, then return.
-        // SAFETY: The event is live, and the bindings run on the main thread.
-        if unsafe { dom_bindings::event_boolean(this.cell(), EventBoolean::Dispatch) } {
+        if dom_bindings::event_boolean(cx, this.cell(), EventBoolean::Dispatch) {
             return Ok(());
         }
 

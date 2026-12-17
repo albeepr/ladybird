@@ -76,16 +76,16 @@ impl MediaDeviceInfo {
 
     // https://w3c.github.io/mediacapture-main/#dom-mediadeviceinfo-tojson
     pub(crate) fn to_json<'w>(&self, call_cx: &mut BrandedCallContext<'w>) -> WebIdlResult<world::Value<'w>> {
-        let cx = &**call_cx;
+        let cx: &BrandedCallContext<'w> = call_cx;
         let result = create_dictionary_object(cx);
         let members = [
-            ("deviceId", cx.with_brand(|cx| self.device_id.clone().to_js(cx))?),
+            ("deviceId", self.device_id.clone().to_js(cx)?),
             (
                 "kind",
-                cx.with_brand(|cx| Utf16String::from_ascii(self.kind.as_str().as_bytes()).to_js(cx))?,
+                Utf16String::from_ascii(self.kind.as_str().as_bytes()).to_js(cx)?,
             ),
-            ("label", cx.with_brand(|cx| self.label.clone().to_js(cx))?),
-            ("groupId", cx.with_brand(|cx| self.group_id.clone().to_js(cx))?),
+            ("label", self.label.clone().to_js(cx)?),
+            ("groupId", self.group_id.clone().to_js(cx)?),
         ];
         for (name, value) in members {
             set_dictionary_member(cx, result, &PropertyKey::from_utf8(name), value)?;

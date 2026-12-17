@@ -94,6 +94,7 @@ RUNTIME_UNION_TYPES = {"ArrayBufferView": "ArrayBufferView", "BufferSource": "Bu
 SHARED_UNNAMED_UNIONS = {
     "DOMStringOrDOMStringSequence": "crate::bindings::conversions",
     "NodeOrDOMString": "crate::bindings::dom_node",
+    "SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions": "crate::trusted_types::trusted_html_parser_options",
     "TrustedHTMLOrDOMString": "crate::trusted_types::trusted_html",
     "TrustedScriptOrDOMString": "crate::trusted_types::trusted_script",
     "TrustedScriptURLOrUSVString": "crate::trusted_types::trusted_script_url",
@@ -305,9 +306,9 @@ def cpp_defines_rust_attribute(attribute) -> bool:
     with the functions that rust_attribute_function() names: an unforgeable one, which every object of the interface
     has, without calling into Rust for each, and a [DirectGetter] one whose steps are C++, whose getter the engine
     skips by reading the C++ object at an offset that only C++ knows."""
-    return "LegacyUnforgeable" in attribute.extended_attributes or (
-        "DirectGetter" in attribute.extended_attributes and has_cpp_steps(attribute)
-    )
+    if "DirectGetter" in attribute.extended_attributes:
+        return has_cpp_steps(attribute)
+    return "LegacyUnforgeable" in attribute.extended_attributes
 
 
 def rust_attribute_function(interface: Interface, attribute, kind: str) -> str:
@@ -406,9 +407,8 @@ def cpp_ancestor(interface: Interface, context: GenerationContext) -> Optional[I
 
 
 # The interfaces implemented in C++, other than those of nodes, ranges and event targets, whose Rust bindings hold the
-# nodes they receive and return as DomNode handles, see dom_node_handles(): the maps and collections of nodes, and the
-# internals of an element.
-NODE_HANDLE_INTERFACES = {"ElementInternals", "HTMLCollection", "NamedNodeMap"}
+# nodes they receive and return as DomNode handles, see dom_node_handles(): the maps and collections of nodes.
+NODE_HANDLE_INTERFACES = {"HTMLCollection", "NamedNodeMap"}
 
 
 def holds_dom_node_handles(interface: Interface, context: GenerationContext) -> bool:

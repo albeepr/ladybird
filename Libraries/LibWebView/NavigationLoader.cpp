@@ -219,7 +219,7 @@ void NavigationLoader::report_webdriver_bidi_response_end(Optional<StringView> e
         bidi->navigation_response_finished(end->context, end->network_response, 0, timing_info, error);
 }
 
-bool NavigationLoader::attempt_to_populate_the_history_entrys_document(CanonicalSessionHistoryEntry& entry, CanonicalNavigable& navigable, WebContentPage& population_page, Optional<WebContentPage::SourceOfNavigation> const& source, AllowPOST allow_POST, MayReadLocalFile may_read_local_file, PopulationCompletionSteps completion_steps)
+bool NavigationLoader::attempt_to_populate_the_history_entrys_document(CanonicalSessionHistoryEntry& entry, CanonicalNavigable& navigable, WebContentPage& population_page, Optional<WebContentPage::SourceOfNavigation> const& source, AllowPOST allow_POST, MayReadLocalFile may_read_local_file, StartedInBrowserUI started_in_browser_ui, PopulationCompletionSteps completion_steps)
 {
     m_entry = entry;
     m_navigable = navigable.make_weak_ptr();
@@ -238,7 +238,7 @@ bool NavigationLoader::attempt_to_populate_the_history_entrys_document(Canonical
     else if (m_request.source_snapshot_params.fetch_client.has_value())
         m_source_origin = m_request.history_entry.document_state.initiator_origin;
     m_population_completion_steps = move(completion_steps);
-    m_navigation_params_creation = population_page.start_creating_navigation_params(navigable, m_request, m_expected_ongoing_navigation, source, allow_POST, may_read_local_file, [weak_this = make_weak_ptr()](NavigationPopulationResult result) {
+    m_navigation_params_creation = population_page.start_creating_navigation_params(navigable, m_request, m_expected_ongoing_navigation, source, allow_POST, may_read_local_file, started_in_browser_ui, entry.document_state->held_extension_uuid, [weak_this = make_weak_ptr()](NavigationPopulationResult result) {
         if (weak_this)
             weak_this->did_create_navigation_params(move(result));
     });
@@ -308,6 +308,14 @@ void NavigationLoader::process_navigation_response()
     //        false,
     //      then:
     if (auto const* error = m_result->navigation_params.get_pointer<Web::HTML::NavigationParamsNullOrError>()) {
+        // INTEROP: A top-level navigation whose request the embedder canceled ends without a document, as one to a 204
+        //          response does: the tab keeps its document, and its location shows that document's URL again. A
+        //          frame still gets the error page, whose load event the container's page may wait for.
+        if (m_result->was_canceled_by_embedder && m_navigable->is_top_level_traversable()) {
+            report_navigation_failed(m_result->failed_url.value_or(m_request.history_entry.url));
+            complete_population(m_population_page);
+            return;
+        }
         populate_document(Web::HTML::NavigationErrorPage {
                               .failed_url = m_result->failed_url.value_or(m_request.history_entry.url),
                               .message = error->value_or("Unknown error"_utf16),
@@ -547,8 +555,11 @@ void NavigationLoader::populate_document(Web::HTML::NavigationDocumentContent co
     }
     m_document_state = m_entry->document_state;
     auto placed_or_error = navigable.place_document(*m_document_state, choose_the_document(move(content), is_navigation_failure), population_page);
-    if (!placed_or_error.is_error())
+    if (!placed_or_error.is_error()) {
         m_populated_document = placed_or_error.value().document;
+        if (!m_document_content->has<Web::HTML::NavigationResponseLoadsADocument>())
+            m_populated_document->set_is_the_browsers_own();
+    }
 
     // Obtaining the page can replace the tab's process, whose change callbacks can cancel the population.
     if (!m_population_completion_steps) {
@@ -561,6 +572,10 @@ void NavigationLoader::populate_document(Web::HTML::NavigationDocumentContent co
         return;
     }
     auto placed = placed_or_error.release_value();
+    // The RequestServer keeps a connection pool per client. Keep the one that fetched the top-level
+    // document alive so the next navigation in this tab can reuse its connections.
+    if (placed.document->is_top_level() && m_response_body_client && m_response_body_client->sites().has_value())
+        placed.document->set_navigation_client(m_response_body_client);
     if (placed.document->is_top_level() && !m_inline_document_params.has_value() && m_result->history_entry_updates.url.has_value()) {
         auto const& response = m_result->navigation_params.get<NavigationParams>().response;
         placed.document->set_favicon_redirect_sources(favicon_redirect_sources(m_requested_url, response->url_list()));

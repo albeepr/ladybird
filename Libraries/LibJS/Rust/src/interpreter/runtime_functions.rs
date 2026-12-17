@@ -5,7 +5,7 @@
  */
 
 //! The functions the interpreter calls into the runtime. Their entry points are generated from interpreter.flap; the
-//! runtime implements them by overriding the methods of RuntimeFunctions for Runtime.
+//! runtime implements them in slow_paths.
 
 use core::cell::Cell;
 
@@ -49,9 +49,6 @@ pub struct AsmSlowPathResult {
     pub value: u64,
 }
 
-/// The runtime's implementation of the functions the interpreter calls.
-pub struct Runtime;
-
 /// Hands an exception a slow path threw to the interpreter: it continues at the handler, or leaves.
 #[cold]
 pub fn handle_asm_exception(vm: &Vm, pc: u32, exception: Value) -> SlowPathControl {
@@ -74,7 +71,6 @@ pub fn unimplemented_runtime_function(symbol: &str, pc: u32) -> ! {
 
 /// Unwraps a ThrowCompletionOr in a slow path, or returns the control word that hands its exception to the
 /// interpreter.
-#[allow(unused_macros)] // Until the first slow path that calls a throwing operation lands.
 macro_rules! asm_try {
     ($vm:expr, $pc:expr, $expression:expr) => {
         match $expression {
@@ -85,15 +81,15 @@ macro_rules! asm_try {
         }
     };
 }
-#[allow(unused_imports)]
 pub(crate) use asm_try;
 
 mod generated {
     #![allow(clippy::missing_safety_doc)]
 
     use super::*;
+    use crate::interpreter::slow_paths;
 
     include!(concat!(env!("OUT_DIR"), "/runtime_functions.rs"));
 }
 
-pub use generated::{RUNTIME_FUNCTION_SYMBOLS, RuntimeFunctions, runtime_function_addresses};
+pub use generated::{RUNTIME_FUNCTION_SYMBOLS, runtime_function_addresses};

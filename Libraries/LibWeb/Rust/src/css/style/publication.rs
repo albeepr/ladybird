@@ -168,7 +168,9 @@ impl RetainedState {
             existing_animations,
             |name| {
                 self.animation_keyframes()
-                    .resolve(declaration_scope, element_tree_scope, name)
+                    .resolve(declaration_scope, element_tree_scope, name, |scope, layer| {
+                        self.rules.layer_index(scope, layer)
+                    })
             },
             &mut plan,
         );
@@ -724,13 +726,6 @@ impl RetainedState {
 
     pub(crate) fn unpin_style_record(&mut self, style_record: u64) {
         self.computed_group_sets.unpin_style_record(style_record);
-    }
-
-    pub(crate) fn current_color_dependent_group_mask(longhands: ViewLonghands<'_>) -> Option<u32> {
-        let dependencies = computed::ComputedGroupSets::current_color_dependency_mask(longhands);
-        let caret_color_group = computed_group_output_mask(crate::css::property_metadata::property_id::CARET_COLOR)?;
-        let accent_color_group = computed_group_output_mask(crate::css::property_metadata::property_id::ACCENT_COLOR)?;
-        Some(dependencies | caret_color_group | accent_color_group)
     }
 
     pub(crate) fn remove_computed_pseudo(

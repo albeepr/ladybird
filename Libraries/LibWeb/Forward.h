@@ -57,7 +57,6 @@ namespace Web {
 class AutoScrollHandler;
 class EventHandler;
 class MiddleButtonScrollHandler;
-class InputEventsTarget;
 class Page;
 class PageClient;
 class Resource;
@@ -84,8 +83,6 @@ class NavigablePresenter;
 namespace Web::Painting {
 
 class BackingStore;
-class ChromeWidget;
-class ChromeWidgetRegistry;
 enum class PaintCommandCacheMode : u8;
 struct GradientPaintStyle;
 struct PatternPaintStyle;
@@ -97,8 +94,6 @@ namespace Web::Animations {
 class Animatable;
 class AnimationRef;
 class EffectRef;
-class KeyframeSetView;
-class NamedTimelines;
 class TimelineView;
 
 }
@@ -132,7 +127,6 @@ enum class CanvasLineJoin : u8;
 enum class CanvasTextAlign : u8;
 enum class CanvasTextBaseline : u8;
 enum class ColorGamut : u8;
-enum class DOMParserSupportedType : u8;
 enum class EndingType : u8;
 enum class HdrMetadataType : u8;
 enum class ImageSmoothingQuality : u8;
@@ -233,26 +227,14 @@ namespace Web::CSS {
 
 enum class ElementBoxKind : u8;
 
-class AbstractImageStyleValue;
 class Angle;
 class AnglePercentage;
-class AngleStyleValue;
-class BackgroundSizeStyleValue;
-class BlurFilterStyleValue;
 class CalculatedStyleValue;
 class CustomPropertyData;
 enum class IsAnimationOverlay : bool;
-class ColorFilterStyleValue;
-class ColorFunctionStyleValue;
-class ColorSchemeStyleValue;
 class ColorStyleValue;
-class ComputedStyleWorkingSet;
 class ComputedValues;
 class ComputedStyleRecordView;
-class ContentStyleValue;
-class CounterDefinitionsStyleValue;
-class CounterStyleStyleValue;
-class CSSDescriptors;
 class CSSFontFaceRule;
 class CSSFontFeatureValuesRule;
 class CSSFunctionRule;
@@ -260,7 +242,6 @@ class CSSGroupingRule;
 class CSSImportRule;
 class CSSKeyframesRule;
 class CSSNestedDeclarations;
-class CSSPositionTryDescriptors;
 class CSSRule;
 class CSSRuleList;
 class CSSStyleDeclaration;
@@ -269,32 +250,15 @@ class CSSStyleRule;
 class CSSStyleSheet;
 class StyleSheetState;
 class CursorStyleValue;
-class CustomIdentStyleValue;
-class DimensionStyleValue;
 class Display;
-class DisplayStyleValue;
-class DropShadowFilterStyleValue;
-class FilterStyleValue;
-class Flex;
-class FlexStyleValue;
 class FontComputer;
 class FontFace;
 class FontFaceState;
 class FontFaceSet;
-class FontSourceStyleValue;
-class FontStyleStyleValue;
-class Frequency;
 class FrequencyPercentage;
-class FrequencyStyleValue;
-class FunctionStyleValue;
 class HighlightRegistry;
-class HueRotateFilterStyleValue;
-class ImageSetStyleValue;
-class ImageStyleValue;
-class IntegerStyleValue;
 class KeywordStyleValue;
 class Length;
-class LengthBox;
 class LengthPercentage;
 class LengthPercentageOrAuto;
 class LengthStyleValue;
@@ -302,19 +266,12 @@ class MediaList;
 class MediaQueryList;
 class NumberStyleValue;
 class NumericType;
-class OpacityValueStyleValue;
-class PendingSubstitutionStyleValue;
 class Percentage;
 class PercentageStyleValue;
 class PropertyNameAndID;
-class RatioStyleValue;
 class Resolution;
-class ResolutionStyleValue;
 class Screen;
 class Selector;
-class ShadowStyleValue;
-class ShorthandStyleValue;
-class StringStyleValue;
 class StyleComputer;
 class StylePropertyMap;
 class StylePropertyMapReadOnly;
@@ -323,14 +280,8 @@ class StyleSheetImport;
 class StyleSheetList;
 class StyleValue;
 class StyleValueList;
-class Time;
 class TimePercentage;
-class TimeStyleValue;
-class TransformationStyleValue;
-class UnicodeRangeStyleValue;
-class UnresolvedStyleValue;
 class URL;
-class URLStyleValue;
 class VisualViewport;
 
 enum class FontFeatureValueType : u8;
@@ -442,7 +393,6 @@ class AccessibilityTreeNode;
 class AnchorNameMap;
 class Attr;
 class CDATASection;
-class CaretPosition;
 class CharacterData;
 class Comment;
 class CommitMessages;
@@ -454,7 +404,6 @@ class DocumentType;
 class DOMEventListener;
 class DOMImplementation;
 class DOMTokenList;
-class EditingHostManager;
 class Element;
 class Event;
 class EventHandler;
@@ -488,7 +437,6 @@ enum class QuirksMode;
 enum class SetNeedsLayoutReason;
 enum class UpdateLayoutReason;
 
-using HTMLSerializationOptions = Bindings::GetHTMLOptions;
 using ShadowRootMode = Bindings::ShadowRootMode;
 using SlotAssignmentMode = Bindings::SlotAssignmentMode;
 
@@ -602,12 +550,6 @@ class DOMRectReadOnly;
 
 }
 
-namespace Web::HTML::Parser {
-
-struct EndState;
-
-}
-
 namespace Web::HTML {
 
 enum class CheckIfUnloadingIsCanceledResult;
@@ -631,12 +573,9 @@ class DataTransfer;
 class DecodedImageData;
 class DedicatedWorkerThreadLink;
 class DocumentState;
-class DOMParser;
 class DOMStringList;
 class DOMStringMap;
 class DragDataStore;
-class ElementInternals;
-class EventHandler;
 class EventLoop;
 class External;
 class FormAssociatedElement;
@@ -690,7 +629,6 @@ class HTMLOListElement;
 class HTMLOptGroupElement;
 class HTMLOptionElement;
 class HTMLOptionsCollection;
-class HTMLOrSVGScriptElement;
 class HTMLOutputElement;
 class HTMLParagraphElement;
 class HTMLParamElement;
@@ -730,7 +668,6 @@ class MediaError;
 class MediaStreamPlayback;
 class MessagePort;
 class MimeTypeArray;
-class ModuleMap;
 class Navigable;
 class NavigableContainer;
 class Navigation;
@@ -739,13 +676,10 @@ class NavigationObserver;
 class Navigator;
 class OffscreenCanvas;
 class PluginArray;
-class PreloadEntry;
-struct PreloadKey;
 class RadioNodeList;
 class RemoteNavigable;
 class RemoteWindow;
 class Sanitizer;
-class SanitizerConfiguration;
 class ScriptCompilation;
 class ScriptRegistry;
 class SessionHistoryEntry;
@@ -768,7 +702,6 @@ class Worker;
 class WorkerAgentParent;
 class WorkerEnvironmentSettingsObject;
 class WorkerGlobalScope;
-class Worklet;
 class WorkletEnvironmentSettingsObject;
 class WorkletGlobalScope;
 class WorkerLocation;
@@ -826,20 +759,15 @@ class IntersectionObserver;
 namespace Web::Layout::RustFFI {
 
 struct BegunRead;
-enum class FfiTextCaretMovement : u8;
 
 }
 
 namespace Web::Layout {
 
-class ImageProvider;
-class Box;
 class ForcedReadScope;
 class Node;
 class NodeArena;
 class NodeWithStyle;
-class TextNode;
-class Viewport;
 
 using BegunRead = RustFFI::BegunRead;
 
@@ -890,22 +818,9 @@ struct NotificationData;
 
 }
 
-namespace Web::LargestContentfulPaint {
-
-class LargestContentfulPaint;
-
-}
-
-namespace Web::PaintTiming {
-
-class PerformancePaintTiming;
-
-}
-
 namespace Web::Painting {
 
 class BoxViewRepaintAccess;
-class DocumentPaintState;
 
 }
 
@@ -995,10 +910,9 @@ class StorageManager;
 
 namespace Web::SVG {
 
-class Path;
-class SMILTimeContainer;
 class SVGAnimateElement;
 class SVGAnimateMotionElement;
+class SVGAnimateTransformElement;
 class SVGAnimationElement;
 class SVGCircleElement;
 class SVGClipPathElement;
@@ -1057,16 +971,9 @@ class UIEvent;
 
 }
 
-namespace Web::ViewTransition {
-
-class ViewTransition;
-
-}
-
 namespace Web::WebAudio {
 
 class AudioBuffer;
-class AudioWorklet;
 class AudioWorkletGlobalScope;
 class AudioWorkletNode;
 class AudioWorkletProcessor;
@@ -1078,7 +985,6 @@ class AudioNode;
 class AudioParam;
 class AudioParamMap;
 class AudioScheduledSourceNode;
-class BaseAudioContext;
 class BiquadFilterNode;
 class ControlMessageQueue;
 class ConvolverNode;

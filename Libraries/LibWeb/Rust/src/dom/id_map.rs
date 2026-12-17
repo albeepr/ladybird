@@ -153,6 +153,7 @@ fn id_map_of(root: &NodeRef) -> &IdMapField {
 /// Puts `element`, which is in the connected tree whose root is `root` and whose ID is `id`, in the tree's map. An
 /// element the map already has under the ID stays where it is, but may no longer be first in tree order.
 fn add(main_thread: &mut MainThread<'_>, root: NodeRef, element: NodeRef, id: &FlyStringField) {
+    crate::svg::animation::animation_target_ids_changed(element.document());
     let field = id_map_of(&root);
     // SAFETY: The element's ID is a live string.
     let hash = unsafe { string_hash(id.raw_identity()) };
@@ -196,6 +197,7 @@ fn add(main_thread: &mut MainThread<'_>, root: NodeRef, element: NodeRef, id: &F
 /// Takes `element` out of the map of the tree whose root was `root`, under the ID with code units `id` and AK hash
 /// `hash`, along with any element under the ID that has died.
 fn remove(_main_thread: &mut MainThread<'_>, root: NodeRef, element: NodeRef, hash: u32, id: Utf16StringUnits<'_>) {
+    crate::svg::animation::animation_target_ids_changed(element.document());
     // SAFETY: Only this module writes the map, and nothing else borrows it during the call.
     let Some(map) = (unsafe { id_map_of(&root).map.get().as_mut() }) else {
         return;
@@ -380,9 +382,7 @@ pub unsafe extern "C" fn rust_dom_get_element_by_id(
     length: usize,
 ) -> *const NodeCell {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The node is live.
-    let node = unsafe { NodeRef::from_cell(node, &main_thread) };
+    let (_, node) = unsafe { main_thread_and_node(node) };
     // SAFETY: The code units live for the call.
     let element_id = unsafe { units_of_view(latin1, utf16, length) };
     get_an_element_by_id(node, element_id).map_or(core::ptr::null(), |element| element.cell() as *const NodeCell)
@@ -406,9 +406,7 @@ pub unsafe extern "C" fn rust_dom_elements_with_id(
     result: &RootedNodeListCore,
 ) {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The root is live.
-    let root = unsafe { NodeRef::from_cell(root, &main_thread) };
+    let (_, root) = unsafe { main_thread_and_node(root) };
     // SAFETY: The list lives for the call, and nothing else uses it.
     let mut result = unsafe { RootedNodes::from_core(result) };
     // SAFETY: The code units live for the call.
@@ -455,9 +453,7 @@ pub unsafe extern "C" fn rust_dom_elements_with_id(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_dom_element_with_id(root: &NodeCell, id: usize, count: &mut usize) -> *const NodeCell {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The root is live.
-    let root = unsafe { NodeRef::from_cell(root, &main_thread) };
+    let (_, root) = unsafe { main_thread_and_node(root) };
     // SAFETY: The string lives for the call.
     let units = unsafe { ak::utf16_string_units(&id) };
     *count = 0;
@@ -490,9 +486,7 @@ pub unsafe extern "C" fn rust_dom_for_each_id(
     callback: unsafe extern "C" fn(context: *mut c_void, id: usize),
 ) {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The root is live.
-    let root = unsafe { NodeRef::from_cell(root, &main_thread) };
+    let (_, root) = unsafe { main_thread_and_node(root) };
     let Some(map) = id_map_of(&root).map() else {
         return;
     };
@@ -511,9 +505,7 @@ pub unsafe extern "C" fn rust_dom_for_each_id(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_dom_has_element_with_id(root: &NodeCell, id: usize) -> bool {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The root is live.
-    let root = unsafe { NodeRef::from_cell(root, &main_thread) };
+    let (_, root) = unsafe { main_thread_and_node(root) };
     // SAFETY: The string lives for the call.
     let units = unsafe { ak::utf16_string_units(&id) };
     // SAFETY: The string lives for the call.

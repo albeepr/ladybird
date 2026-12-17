@@ -37,24 +37,38 @@ impl<T> Default for WorldEntries<T> {
 }
 
 impl<T> WorldEntries<T> {
-    /// The collection of the wrapper world of the call, which `create` makes if there is none.
-    pub(crate) fn get_or_create(&self, cx: &CallContext, create: impl FnOnce() -> Gc<T>) -> Gc<T> {
+    /// The collection of the wrapper world of the call, if it has one.
+    pub(crate) fn get(&self, cx: &BrandedCallContext<'_>) -> Option<Gc<T>> {
         let wrapper_world = wrapper_world_of(cx.vm(), cx.realm());
         self.entries.borrow_mut().retain(|(_, entries)| entries.get().is_some());
-        let existing = self
-            .entries
+        self.entries
             .borrow()
             .iter()
             .find(|(world, _)| *world == wrapper_world)
-            .and_then(|(_, entries)| entries.get());
-        if let Some(entries) = existing {
+            .and_then(|(_, entries)| entries.get())
+    }
+
+    /// The collection of the wrapper world of the call, which `create` makes if there is none.
+    pub(crate) fn get_or_create(&self, cx: &BrandedCallContext<'_>, create: impl FnOnce() -> Gc<T>) -> Gc<T> {
+        if let Some(entries) = self.get(cx) {
             return entries;
         }
+        let wrapper_world = wrapper_world_of(cx.vm(), cx.realm());
         let entries = create();
         self.entries
             .borrow_mut()
             .push((wrapper_world, GcWeak::new(cx.vm().heap(), entries)));
         entries
+    }
+
+    /// Sets the collection of the wrapper world of the call, or forgets it.
+    pub(crate) fn set(&self, cx: &BrandedCallContext<'_>, entries: Option<Gc<T>>) {
+        let wrapper_world = wrapper_world_of(cx.vm(), cx.realm());
+        let mut worlds = self.entries.borrow_mut();
+        worlds.retain(|(world, _)| *world != wrapper_world);
+        if let Some(entries) = entries {
+            worlds.push((wrapper_world, GcWeak::new(cx.vm().heap(), entries)));
+        }
     }
 
     /// Forgets the collection of each world.
@@ -131,9 +145,13 @@ pub(crate) fn define_setlike_properties(
     define_operation(vm, realm, prototype, "has", has, 1);
 }
 
-/// The call context of the realm that a collection of a wrapper world lives in.
-pub(crate) fn context_of_set<'vm>(cx: &CallContext<'vm>, set: Gc<Set>) -> CallContext<'vm> {
-    CallContext::new(cx.vm(), set.upcast::<Object>().shape().realm())
+/// Runs the steps with a context of the realm that a collection of a wrapper world lives in.
+pub(crate) fn with_context_of_set<R>(
+    cx: &BrandedCallContext<'_>,
+    set: Gc<Set>,
+    steps: impl for<'w> FnOnce(&mut BrandedCallContext<'w>) -> R,
+) -> R {
+    CallContext::new(cx.vm(), set.upcast::<Object>().shape().realm()).with_brand(steps)
 }
 
 // https://webidl.spec.whatwg.org/#js-set-size

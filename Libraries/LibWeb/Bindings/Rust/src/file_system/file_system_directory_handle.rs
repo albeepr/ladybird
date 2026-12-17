@@ -15,10 +15,9 @@ use crate::bindings::async_iterable::{AsyncIterable, END_OF_ITERATION, pair_iter
 use crate::bindings::conversions::{ToJs, UsvString, sequence_to_js};
 use crate::bindings::global_object::relevant_global_object;
 use crate::bindings::interface::{Inherits, Wrappable, allocate};
-use crate::bindings::promise::create_promise;
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::file_system::entry::{
     FileSystemError, FileSystemHandleKind, FileSystemLocator, get_child_entry, is_valid_file_name, next_child_entry,
     remove_child_entry,
@@ -71,7 +70,7 @@ enum Rejection {
 }
 
 impl Rejection {
-    fn into_exception(self, cx: &CallContext) -> Exception {
+    fn into_exception(self, cx: &BrandedCallContext<'_>) -> Exception {
         match self {
             Self::InvalidName => Exception::type_error("The name is not a valid file name"),
             Self::Error(error) => exception_for(cx, error),
@@ -111,7 +110,7 @@ impl FileSystemDirectoryHandle {
     ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
         // 2. Let realm be this's relevant Realm.
-        let result = create_promise(cx.vm(), self.handle.realm());
+        let result = StoredPromise::create(cx.vm(), self.handle.realm());
 
         // 3. Let locator be this's locator.
         let locator = self.handle.queued_locator();
@@ -171,12 +170,12 @@ impl FileSystemDirectoryHandle {
 
                 // 12. Resolve result with the result of creating a child FileSystemFileHandle with locator
                 //     and child's name in realm.
-                cx.with_brand(|cx| create_handle(cx, child_locator))
+                create_handle(cx, child_locator)
             },
         );
 
         // 6. Return result.
-        Ok(StoredPromise::from(result).load(cx))
+        Ok(result.load(cx))
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemdirectoryhandle-getdirectoryhandle
@@ -188,7 +187,7 @@ impl FileSystemDirectoryHandle {
     ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
         // 2. Let realm be this's relevant Realm.
-        let result = create_promise(cx.vm(), self.handle.realm());
+        let result = StoredPromise::create(cx.vm(), self.handle.realm());
 
         // 3. Let locator be this's locator.
         let locator = self.handle.queued_locator();
@@ -247,12 +246,12 @@ impl FileSystemDirectoryHandle {
 
                 // 11. Resolve result with the result of creating a child FileSystemDirectoryHandle with locator
                 //     and child's name in realm.
-                cx.with_brand(|cx| create_handle(cx, child_locator))
+                create_handle(cx, child_locator)
             },
         );
 
         // 6. Return result.
-        Ok(StoredPromise::from(result).load(cx))
+        Ok(result.load(cx))
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemdirectoryhandle-removeentry
@@ -263,7 +262,7 @@ impl FileSystemDirectoryHandle {
         options: FileSystemRemoveOptions,
     ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let result be a new promise.
-        let result = create_promise(cx.vm(), self.handle.realm());
+        let result = StoredPromise::create(cx.vm(), self.handle.realm());
 
         // 2. Let locator be this's locator.
         let locator = self.handle.queued_locator();
@@ -315,7 +314,7 @@ impl FileSystemDirectoryHandle {
         );
 
         // 5. Return result.
-        Ok(StoredPromise::from(result).load(cx))
+        Ok(result.load(cx))
     }
 
     // https://fs.spec.whatwg.org/#dom-filesystemdirectoryhandle-resolve
@@ -329,7 +328,7 @@ impl FileSystemDirectoryHandle {
 
         // https://fs.spec.whatwg.org/#locator-resolve
         // 1. Let result be a new promise.
-        let result = create_promise(cx.vm(), self.handle.realm());
+        let result = StoredPromise::create(cx.vm(), self.handle.realm());
 
         // 2. Enqueue the following steps to the file system queue:
         // NB: The steps resolve result in a storage task, as the steps on the queue do not run in a task.
@@ -344,13 +343,13 @@ impl FileSystemDirectoryHandle {
                     return Ok(Value::NULL);
                 };
                 Ok(sequence_to_js(cx, relative_path, |item| {
-                    cx.with_brand(|cx| UsvString::from_utf8(&item).to_js(cx))
+                    UsvString::from_utf8(&item).to_js(cx)
                 })?)
             },
         );
 
         // 3. Return result.
-        Ok(StoredPromise::from(result).load(cx))
+        Ok(result.load(cx))
     }
 
     // https://fs.spec.whatwg.org/#filesystemdirectoryhandle-asynchronous-iterator-initialization-steps
@@ -390,7 +389,7 @@ impl AsyncIterable for FileSystemDirectoryHandle {
         iterator: &FileSystemDirectoryHandleIteratorState,
     ) -> StoredPromise {
         // 1. Let promise be a new promise.
-        let promise = create_promise(cx.vm(), cx.realm());
+        let promise = StoredPromise::create(cx.vm(), cx.realm());
 
         // 2. Enqueue the following steps to the file system queue:
         enqueue_steps(
@@ -435,8 +434,8 @@ impl AsyncIterable for FileSystemDirectoryHandle {
                 // 7. Otherwise:
                 //     1. Let result be the result of creating a child FileSystemDirectoryHandle with handle's locator
                 //        and child's name in handle's relevant Realm.
-                let name = cx.with_brand(|cx| UsvString::from_utf8(&name).to_js(cx))?;
-                let result = cx.with_brand(|cx| create_handle(cx, child_locator))?;
+                let name = UsvString::from_utf8(&name).to_js(cx)?;
+                let result = create_handle(cx, child_locator)?;
 
                 // 8. Resolve promise with (child's name, result).
                 Ok(pair_iteration_result(cx, name, result))
@@ -444,7 +443,7 @@ impl AsyncIterable for FileSystemDirectoryHandle {
         );
 
         // 3. Return promise.
-        promise.into()
+        promise
     }
 
     fn asynchronous_iterator_return(

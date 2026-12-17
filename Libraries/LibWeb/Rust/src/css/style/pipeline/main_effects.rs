@@ -12,7 +12,7 @@ use super::super::bridge::{
     FfiStyleInvalidationField, LayoutTreeRebuildRoot, MainEffects, element_adjustment_fact, element_construction_fact,
 };
 use super::super::computed::StyleRecordView;
-use super::super::publication::pseudo_kind::{MARKER, SEARCH_TEXT, SEARCH_TEXT_CURRENT, SELECTION, SPELLING_ERROR};
+use super::super::publication::pseudo_kind::MARKER;
 use super::super::*;
 use crate::css::computed_value_types::AnimationValues;
 use crate::css::computed_value_views::ComputedValuesView;
@@ -196,18 +196,28 @@ impl RetainedState {
                 .css_defined_animations
                 .list(node, super::super::animations::AnimationSlot::from(kind) + 1)
                 .is_empty();
-        let owes_a_transition_step = old != computed::FinalStyleRecordID::NONE
-            && self
-                .computed_group_sets
-                .underlying_style_record(old)
-                .is_some_and(|underlying| {
-                    underlying != new
-                        && self.decide_transition_step(
-                            node,
-                            underlying,
-                            self.transition_declarations_moved(underlying.raw(), new.raw()),
-                        )
-                });
+        let underlying = match old {
+            computed::FinalStyleRecordID::NONE => None,
+            old => self.computed_group_sets.underlying_style_record(old),
+        };
+        let is_rendered = |record: computed::FinalStyleRecordID| !self.record_is_in_display_none_subtree(record.raw());
+        // https://drafts.csswg.org/css-transitions-2/#starting-style
+        // A pseudo-element without a rendered style to start transitions from starts them from its starting style,
+        // as an element does.
+        let starts_from_starting_style = self.document_style_computation_inputs.has_starting_style_rules
+            && !underlying.is_some_and(|underlying| self.held_style_records.contains(node) && is_rendered(underlying))
+            && is_rendered(new)
+            && self.record_declares_transitions(new);
+        let owes_a_transition_step = starts_from_starting_style
+            || (underlying == Some(new) && is_rendered(new) && self.rechecks_starting_style(node, kind, new))
+            || underlying.is_some_and(|underlying| {
+                underlying != new
+                    && self.decide_transition_step(
+                        node,
+                        underlying,
+                        self.transition_declarations_moved(underlying.raw(), new.raw()),
+                    )
+            });
         let composed_by_the_host = owes_an_animation_plan
             || owes_a_transition_step
             || old.is_animation_overlay()
@@ -311,8 +321,7 @@ impl RetainedState {
             )
             .with(
                 MainEffects::HIGHLIGHTS,
-                self.holds_pseudo_element_records_of(node, &HIGHLIGHT_PSEUDO_ELEMENTS)
-                    || self.computed_group_sets.custom_highlight_records(node).next().is_some(),
+                self.computed_group_sets.has_highlight_style(node),
             )
             .with(
                 MainEffects::ANIMATED,
@@ -400,18 +409,7 @@ impl RetainedState {
             cleared_descendants_end: 0,
         }
     }
-
-    /// Whether `node` holds a record for a pseudo-element of one of `kinds`.
-    fn holds_pseudo_element_records_of(&self, node: StyleNodeID, kinds: &[u8]) -> bool {
-        kinds
-            .iter()
-            .any(|&kind| self.computed_group_sets.pseudo_style_record(node, kind).is_some())
-    }
 }
-
-/// The highlight pseudo-elements, whose styles the host pushes to paint whenever the element's box
-/// takes a record.
-const HIGHLIGHT_PSEUDO_ELEMENTS: [u8; 4] = [SELECTION, SEARCH_TEXT, SEARCH_TEXT_CURRENT, SPELLING_ERROR];
 
 /// Whether a style move with `damage`, an `FfiStyleInvalidationField` word, has its box hit-tested again, as the host's
 /// `invalidates_hit_test_display_list()` decides for a record it installs: where the move says so of the properties it

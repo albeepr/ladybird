@@ -14,14 +14,14 @@ use libjs_rust::api::{Gc, GcRefCell, Map, MarkedVec, Trace, Value, Vm};
 
 use super::css_rule::wrap_cpp_cell;
 use super::highlight::Highlight;
+use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{CppInterface, ToJs};
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::interface::{Ref, Wrappable, allocate, implementation_of, wrap};
-use crate::bindings::maplike::context_of_map;
+use crate::bindings::maplike::with_context_of_map;
 use crate::bindings::maplike::{Maplike, WritableMaplike};
 use crate::bindings::setlike::WorldEntries;
 use crate::bindings::world::BrandedCallContext;
-use crate::bindings::{CallContext, WebIdlResult};
 
 unsafe extern "C" {
     fn web_css_highlight_registry_point_is_in_viewport(document: *mut c_void, x: f32, y: f32) -> bool;
@@ -137,7 +137,7 @@ impl HighlightRegistry {
     // https://drafts.csswg.org/css-highlight-api-1/#dom-highlightregistry-highlightsfrompoint
     pub(crate) fn highlights_from_point<'vm>(
         &self,
-        cx: &CallContext<'vm>,
+        cx: &BrandedCallContext<'vm>,
         x: f32,
         y: f32,
         options: HighlightsFromPointOptions<'_>,
@@ -266,7 +266,7 @@ impl WritableMaplike for HighlightRegistry {
         }
         highlight.did_register(cx.vm(), self.this());
         self.map_entries.for_each_live(cx.vm(), |map| {
-            context_of_map(cx, map).with_brand(|cx| set_map_entry(cx, map, &key, highlight));
+            with_context_of_map(cx, map, |cx| set_map_entry(cx, map, &key, highlight));
         });
         self.invalidate_custom_highlights();
     }

@@ -13,8 +13,6 @@
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/DecodedImageFrame.h>
 #include <LibJS/Runtime/ExternalMemory.h>
-#include <LibMedia/Sinks/AudioOutputFactory.h>
-#include <LibMediaClient/RemotePlaybackManager.h>
 #include <LibTextCodec/Decoder.h>
 #include <LibWeb/CSS/ComputedValues.h>
 #include <LibWeb/Compositor/CompositorHost.h>
@@ -25,8 +23,8 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/Window.h>
+#include <LibWeb/MediaClient/RemotePlaybackManager.h>
 #include <LibWeb/Page/Page.h>
-#include <LibWeb/Painting/DocumentPaintState.h>
 #include <LibWeb/Painting/PaintableTypes.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
@@ -133,7 +131,7 @@ ScopedSVGImageDocument::~ScopedSVGImageDocument()
 
 NonnullRefPtr<SVGImageDecodePromise> decode_svg_image(GC::Ref<Page> host_page, URL::URL const& url, ReadonlyBytes data)
 {
-    auto encoding = determine_xml_encoding(data, {});
+    auto encoding = determine_xml_encoding(data);
     auto source = TextCodec::decode_to_utf8(data, *TextCodec::decoder_for(encoding), TextCodec::ErrorMode::Fatal);
     if (source.is_error())
         return SVGImageDecodePromise::rejected(source.release_error());
@@ -292,6 +290,7 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, i
     auto previous_viewport_size = navigable.viewport_size();
     ScopeGuard restore_viewport_size = [&] {
         navigable.set_viewport_size(previous_viewport_size);
+        document.set_needs_media_query_evaluation();
     };
 
     auto previous_device_pixels_per_css_pixel = page_client.device_pixels_per_css_pixel();
@@ -307,6 +306,8 @@ Layout::RustFFI::DocumentHost const* web_svg_image_render(SVGSVGElement& root, i
     }
 
     navigable.set_viewport_size(key.css_size);
+    // NB: The rendering has a color scheme and a device pixel ratio of its own, beside its size.
+    document.set_needs_media_query_evaluation();
     Layout::ForcedReadScope read { document };
     document.update_layout(DOM::UpdateLayoutReason::SVGDecodedImageDataRender);
     if (!document.record_display_list(read, {}, Painting::PaintCommandCacheMode::ReadWrite))
@@ -401,7 +402,7 @@ i8 web_svg_image_classify_for_force_dark(SVGSVGElement& root, i32 css_width, i32
         auto frame = Gfx::DecodedImageFrame::create(*bitmap.value());
         if (frame.is_error())
             return -1;
-        verdict = Compositing::classify_image_frame_for_force_dark(frame.value()) ? 1 : 0;
+        verdict = Compositing::classify_image_frame_for_force_dark(frame.value()).as_image ? 1 : 0;
     }
     Layout::RustFFI::render_state_set_vector_image_force_dark(host, &ffi_key, verdict != 0);
     return verdict;
@@ -496,17 +497,17 @@ void SVGPageClient::request_frame_for(DOM::Document const& document)
         image_data_of_document->did_request_frame();
 }
 
-NonnullRefPtr<Media::AudioOutputFactory> SVGPageClient::create_audio_output_factory()
+Audio::PlaybackGroupId SVGPageClient::audio_context_playback_group()
 {
-    return m_host_page->client().create_audio_output_factory();
+    return m_host_page->client().audio_context_playback_group();
 }
 
-NonnullOwnPtr<MediaClient::RemotePlaybackManager> SVGPageClient::create_media_playback_manager(Media::PlaybackMode mode)
+MediaClient::OwnedRemotePlaybackManager SVGPageClient::create_media_playback_manager(MediaClient::PlaybackMode mode)
 {
     return m_host_page->client().create_media_playback_manager(mode);
 }
 
-void SVGPageClient::rebind_media_playback_manager(MediaClient::RemotePlaybackManager& playback_manager)
+void SVGPageClient::rebind_media_playback_manager(MediaClient::RemotePlaybackManager const& playback_manager)
 {
     m_host_page->client().rebind_media_playback_manager(playback_manager);
 }

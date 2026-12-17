@@ -12,11 +12,12 @@ use core::ptr::NonNull;
 
 use ak::Utf16String;
 use libjs_rust::api::{
-    Array, EmbedderCell, EmbedderClass, EmbedderValue, ErrorKind, ErrorType, Gc, MarkedVec, Object, PrimitiveString,
-    PromiseState, Realm, Trace, Value, Vm,
+    Array, EmbedderCell, EmbedderClass, EmbedderValue, ErrorKind, Gc, MarkedVec, Object, PrimitiveString, PromiseState,
+    Realm, Trace, Value, Vm,
 };
 use libweb_rust::dom::hooks::HookException;
 
+use crate::bindings::WebIdlResult;
 use crate::bindings::callback::CallbackFunction;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
 use crate::bindings::dom_node::{hook_exception_in_realm, wrap_wrappable};
@@ -30,7 +31,6 @@ use crate::bindings::promise::{
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::with_call_context;
 use crate::bindings::wrapper::wrap_rust_interface_object;
-use crate::bindings::{CallContext, WebIdlResult};
 
 unsafe extern "C" {
     /// Performs the WebIDL::ReactionSteps. Writes the promise that they return, or puts what the steps threw into the
@@ -127,28 +127,6 @@ pub extern "C" fn web_webidl_resolve_promise_with_boolean(promise: *mut c_void, 
     // SAFETY: C++ lends a live promise.
     let promise = unsafe { promise_from_abi(promise) };
     resolve_promise(vm, promise, Value::from_bool(value));
-}
-
-/// resolve_promise(), for C++, with null: https://webidl.spec.whatwg.org/#resolve
-#[unsafe(no_mangle)]
-pub extern "C" fn web_webidl_resolve_promise_with_null(promise: *mut c_void) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: C++ lends a live promise.
-    let promise = unsafe { promise_from_abi(promise) };
-    resolve_promise(vm, promise, Value::NULL);
-}
-
-/// reject_promise(), for C++, with a new InternalError of the current realm that says that the operation is not
-/// implemented: https://webidl.spec.whatwg.org/#reject
-#[unsafe(no_mangle)]
-pub extern "C" fn web_webidl_reject_promise_with_not_implemented_error(promise: *mut c_void, operation: Utf16String) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: C++ lends a live promise.
-    let promise = unsafe { promise_from_abi(promise) };
-    let throw = vm
-        .throw_completion::<()>(ErrorKind::InternalError, ErrorType::NotImplemented, &[&operation])
-        .expect_err("throwing a completion throws");
-    reject_promise(vm, promise, throw.value());
 }
 
 /// resolve_promise() with a string, for C++, which gives up the string: https://webidl.spec.whatwg.org/#resolve
@@ -464,21 +442,6 @@ pub extern "C" fn web_webidl_promise_state(promise: *mut c_void) -> u8 {
     }
 }
 
-/// reject_promise(), for C++, with the reason that another promise, which is rejected, was rejected with:
-/// https://webidl.spec.whatwg.org/#reject
-#[unsafe(no_mangle)]
-pub extern "C" fn web_webidl_reject_promise_with_reason_of(promise: *mut c_void, rejected_promise: *mut c_void) {
-    let vm = Vm::of_this_thread();
-    // SAFETY: C++ lends live promises.
-    let (promise, rejected_promise) = unsafe { (promise_from_abi(promise), promise_from_abi(rejected_promise)) };
-    let rejected_promise = promise_object(rejected_promise);
-    assert!(
-        rejected_promise.state() == PromiseState::Rejected,
-        "the promise whose reason C++ asks for is rejected"
-    );
-    reject_promise(vm, promise, rejected_promise.result());
-}
-
 /// mark_promise_as_handled(), for C++: https://webidl.spec.whatwg.org/#mark-a-promise-as-handled
 #[unsafe(no_mangle)]
 pub extern "C" fn web_webidl_mark_promise_as_handled(promise: *mut c_void) {
@@ -549,7 +512,7 @@ impl EmbedderValue for CppReactionSteps {
 
 /// Performs the reaction steps, which take neither the value nor the reason, and returns the [[Promise]] of the promise
 /// that they return. A DOMException that they throw is thrown in the realm of the call.
-fn run_reaction_steps(cx: &CallContext, steps: &CppCell) -> WebIdlResult<Value> {
+fn run_reaction_steps(cx: &BrandedCallContext<'_>, steps: &CppCell) -> WebIdlResult<Value> {
     let mut result = core::ptr::null_mut();
     let mut exception = HookException::new();
     // SAFETY: The steps are live, and the out parameters outlive the call.

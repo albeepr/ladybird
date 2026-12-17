@@ -43,7 +43,7 @@ use crate::bindings::structured_data::{
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::StoredValue;
 use crate::bindings::world::with_call_context;
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::html::image_bitmap::ImageBitmap;
 use crate::html::message_port::MessagePort;
 use crate::html::offscreen_canvas::OffscreenCanvas;
@@ -261,7 +261,10 @@ fn transferable_interface_name(transfer_type: TransferType) -> Option<u16> {
 }
 
 /// The wrapper of a new object of `T` in the realm of the data holder, after the transfer-receiving steps of `T`.
-fn receive_transferred<T: Transferable>(cx: &CallContext, data_holder: &mut TransferDataReader) -> WebIdlResult<Value> {
+fn receive_transferred<T: Transferable>(
+    cx: &BrandedCallContext<'_>,
+    data_holder: &mut TransferDataReader,
+) -> WebIdlResult<Value> {
     with_call_context(cx.vm(), data_holder.realm(), |cx| {
         let object = T::transfer_receiving_steps(cx, data_holder)?;
         Ok(Value::from_object(wrap(cx, object)))
@@ -1159,7 +1162,7 @@ fn array_buffer_from_bytes(
 }
 
 pub(crate) struct Deserializer<'a, 'vm, 'memory> {
-    cx: &'a CallContext<'vm>,
+    cx: &'a BrandedCallContext<'vm>,
     serialized: &'a StructuredSerializeReader<'a>,
     memory: &'a DeserializationMemory<'memory>,
 }
@@ -1773,7 +1776,7 @@ impl TransferListEntry for StoredValue {
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializewithtransfer
 pub(crate) fn structured_serialize_with_transfer(
-    cx: &CallContext,
+    cx: &BrandedCallContext<'_>,
     value: Value,
     transfer_list: &[impl TransferListEntry],
 ) -> WebIdlResult<TransferRecordRef> {
@@ -1903,9 +1906,8 @@ pub(crate) fn structured_serialize_with_transfer(
             // FIXME: 4. If transferable's primary interface is decorated with [SameAgentCluster], then restrict dataHolder to the same agent cluster.
 
             // 5. Perform the appropriate transfer steps for the interface identified by interfaceName, given transferable and dataHolder.
-            let steps_cx = CallContext::new(vm, cx.realm());
             let mut writer = TransferDataWriter::new(&data_holder, cx.realm(), Some(&image_bitmap_pixels));
-            steps_cx.with_brand(|cx| platform_object.transfer_steps(cx, &mut writer))?;
+            with_call_context(vm, cx.realm(), |cx| platform_object.transfer_steps(cx, &mut writer))?;
 
             // 6. Set transferable.[[Detached]] to true.
             platform_object.set_detached();
@@ -1941,7 +1943,7 @@ pub(crate) struct DeserializedTransferRecord<'vm> {
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserializewithtransfer
 pub(crate) fn structured_deserialize_with_transfer<'vm>(
-    cx: &CallContext<'vm>,
+    cx: &BrandedCallContext<'vm>,
     serialize_with_transfer_result: TransferRecordRef,
 ) -> WebIdlResult<DeserializedTransferRecord<'vm>> {
     let target_realm = cx.realm();
@@ -2007,7 +2009,7 @@ pub(crate) fn structured_deserialize_with_transfer<'vm>(
 // AD-HOC: This non-standard overload is meant to extract just one transferrable value from a serialized transfer record.
 //         It's primarily useful for an object's transfer receiving steps to deserialize a nested value.
 pub(crate) fn structured_deserialize_with_transfer_internal(
-    cx: &CallContext,
+    cx: &BrandedCallContext<'_>,
     data_holder: &mut TransferDataReader,
 ) -> WebIdlResult<Value> {
     let vm = cx.vm();
@@ -2106,7 +2108,10 @@ pub(crate) fn structured_serialize_for_message(
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize
 // NB: In the realm of the call.
-pub(crate) fn structured_deserialize_message(cx: &CallContext, serialized: &MessageRecord) -> WebIdlResult<Value> {
+pub(crate) fn structured_deserialize_message(
+    cx: &BrandedCallContext<'_>,
+    serialized: &MessageRecord,
+) -> WebIdlResult<Value> {
     let target_realm = cx.realm();
     let serialized = StructuredSerializeReader::new_message(target_realm, serialized);
     let memory = DeserializationMemory::new(cx.vm());
@@ -2116,7 +2121,7 @@ pub(crate) fn structured_deserialize_message(cx: &CallContext, serialized: &Mess
 }
 
 // https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeforstorage
-pub(crate) fn structured_serialize_for_storage(cx: &CallContext, value: Value) -> WebIdlResult<Vec<u8>> {
+pub(crate) fn structured_serialize_for_storage(cx: &BrandedCallContext<'_>, value: Value) -> WebIdlResult<Vec<u8>> {
     let vm = cx.vm();
     let memory = SerializationMemory::new(vm);
     let serialized = StructuredSerializeWriter::new(vm, SerializationType::Storage);
@@ -2137,7 +2142,10 @@ pub(crate) fn structured_serialize_for_storage(cx: &CallContext, value: Value) -
 // https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize
 // NB: The bytes of a storage record, which throws a "DataCloneError" DOMException for bytes after its value, in the realm
 //     of the call.
-pub(crate) fn structured_deserialize_for_storage(cx: &CallContext, serialized: &[u8]) -> WebIdlResult<Value> {
+pub(crate) fn structured_deserialize_for_storage(
+    cx: &BrandedCallContext<'_>,
+    serialized: &[u8],
+) -> WebIdlResult<Value> {
     let target_realm = cx.realm();
     let serialized = StructuredSerializeReader::new_storage(target_realm, serialized)?;
     let memory = DeserializationMemory::new(cx.vm());
@@ -2168,7 +2176,7 @@ pub(crate) fn structured_serialize_internal<'memory>(
 }
 
 pub(crate) fn structured_deserialize_internal(
-    cx: &CallContext,
+    cx: &BrandedCallContext<'_>,
     serialized: &StructuredSerializeReader,
     memory: &DeserializationMemory,
     check_fully_consumed: bool,

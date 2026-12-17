@@ -13,11 +13,11 @@ use ak::Utf16String;
 use libjs_rust::api::MarkedVec;
 use libweb_rust::dom::bindings::HookException;
 
+use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::dom_node::{DomNode, hook_exception, wrapped_cpp_object};
 use crate::bindings::interface::{Ref, cell_from_abi};
 use crate::bindings::world::{self, BrandedCallContext, ToWorldValue};
-use crate::bindings::{CallContext, WebIdlResult};
 use crate::css::style_sheet_list::StyleSheetList;
 use crate::html::custom_element_registry::CustomElementRegistry;
 use crate::html::custom_state_set::CustomStateSet;
@@ -64,14 +64,6 @@ unsafe extern "C" {
         first: usize,
         second: usize,
     ) -> *mut c_void;
-    fn web_dom_node_element_from_point(node: *mut c_void, x: f64, y: f64) -> *mut c_void;
-    fn web_dom_node_elements_from_point(
-        node: *mut c_void,
-        x: f64,
-        y: f64,
-        context: *mut c_void,
-        append: unsafe extern "C" fn(*mut c_void, *mut c_void),
-    );
     fn web_dom_parent_node_move_before(
         exception: *mut HookException,
         parent: *mut c_void,
@@ -190,8 +182,8 @@ pub(crate) fn picture_in_picture_element(this: &DomNode, _: &BrandedCallContext<
 }
 
 /// https://w3c.github.io/pointerlock/#dom-documentorshadowroot-pointerlockelement
-pub(crate) fn pointer_lock_element(this: &DomNode, _: &BrandedCallContext<'_>) -> WebIdlResult<Option<DomNode>> {
-    Ok(crate::pointer_lock::pointer_lock_element(*this))
+pub(crate) fn pointer_lock_element(this: &DomNode, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<DomNode>> {
+    Ok(crate::pointer_lock::pointer_lock_element(*this, cx))
 }
 
 /// https://dom.spec.whatwg.org/#dom-parentnode-children
@@ -305,40 +297,29 @@ pub(crate) fn get_elements_by_class_name(
 /// https://drafts.csswg.org/cssom-view/#dom-document-elementfrompoint
 pub(crate) fn element_from_point(
     this: &DomNode,
-    _: &BrandedCallContext<'_>,
+    cx: &BrandedCallContext<'_>,
     x: f64,
     y: f64,
 ) -> WebIdlResult<Option<DomNode>> {
-    // SAFETY: The node is a live document or shadow root, and LibWeb returns null or a live element.
-    Ok(unsafe { DomNode::from_ptr(web_dom_node_element_from_point(this.as_ptr(), x, y)) })
-}
-
-unsafe extern "C" fn append_element(context: *mut c_void, element: *mut c_void) {
-    // SAFETY: The context is the MarkedVec of elements_from_point(), and the element is live.
-    unsafe {
-        let elements = &*context.cast::<MarkedVec<'_, DomNode>>();
-        elements.push(DomNode::from_ptr(element).expect("LibWeb appends an element"));
-    }
+    // SAFETY: The node is a live document or shadow root, and the element is wrapped before anything calls into C++.
+    Ok(unsafe {
+        libweb_rust::html::mouse_selection::element_from_point(cx, this.cell(), x, y)
+            .map(|element| DomNode::from_cell(element))
+    })
 }
 
 /// https://drafts.csswg.org/cssom-view/#dom-document-elementsfrompoint
 pub(crate) fn elements_from_point<'vm>(
     this: &DomNode,
-    cx: &CallContext<'vm>,
+    cx: &BrandedCallContext<'vm>,
     x: f64,
     y: f64,
 ) -> WebIdlResult<MarkedVec<'vm, DomNode>> {
     let elements = MarkedVec::new(cx.vm());
-    // SAFETY: The node is a live document or shadow root, and the callback appends to the MarkedVec while the call runs.
-    unsafe {
-        web_dom_node_elements_from_point(
-            this.as_ptr(),
-            x,
-            y,
-            (&raw const elements).cast_mut().cast(),
-            append_element,
-        );
-    }
+    libweb_rust::html::mouse_selection::elements_from_point(cx, this.cell(), x, y, |element| {
+        // SAFETY: The element is live, and the MarkedVec roots it before anything calls into C++.
+        elements.push(unsafe { DomNode::from_cell(element) });
+    });
     Ok(elements)
 }
 

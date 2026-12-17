@@ -17,7 +17,7 @@ use crate::bindings::conversions::{ByteString, UsvString};
 use crate::bindings::environment_settings_object::current_settings_object;
 use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
-use crate::bindings::{CallContext, Exception, WebIdlResult};
+use crate::bindings::{Exception, WebIdlResult};
 use crate::fetch::body::{self, ConsumeBodyType};
 use crate::fetch::body_init::{BodyInit, BodyWithType, extract_body};
 use crate::fetch::headers::{Guard, Headers, HeadersInit, isomorphic_encode};
@@ -38,7 +38,7 @@ pub(crate) enum ResponseType {
 }
 
 impl ResponseType {
-    fn from_index(index: u8) -> Self {
+    pub(crate) fn from_index(index: u8) -> Self {
         match index {
             0 => Self::Basic,
             1 => Self::Cors,
@@ -273,7 +273,7 @@ impl Response {
     }
 
     // https://fetch.spec.whatwg.org/#dom-response-type
-    pub(crate) fn r#type(&self, _: &CallContext) -> WebIdlResult<ResponseType> {
+    pub(crate) fn r#type(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<ResponseType> {
         // The type getter steps are to return this’s response’s type.
         Ok(ResponseType::from_index(self.response.response_type()))
     }

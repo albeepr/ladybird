@@ -149,6 +149,8 @@ struct TestState {
     generic_calls: u32,
     /// How often `libjs_jit_create_arguments` ran.
     arguments_created: u32,
+    /// The receiver, site cache and property name passed to `libjs_jit_remember_vm_cache_get`.
+    vm_cache_lesson: Option<(u64, u64, u64)>,
     /// What direct calls did.
     direct: direct_calls::DirectCallState,
 }
@@ -452,6 +454,12 @@ extern "C" fn to_boolean(value: u64) -> u64 {
     u64::from(value != value::UNDEFINED && value != value::NULL && value != NAN_BASE_TAG << 48)
 }
 
+/// A fake `asm_helper_strictly_equals`, for values that are equal only if their bits are.
+#[jit_abi]
+extern "C" fn strictly_equals(lhs: u64, rhs: u64) -> u64 {
+    u64::from(lhs == rhs)
+}
+
 /// A fake `libjs_jit_exit` that writes the exit's values into the frame,
 /// like the runtime does. Leaves neither count as exits nor move the pc.
 #[jit_abi]
@@ -639,9 +647,16 @@ fn fake_function_words(words: [u64; 4]) -> Vec<u64> {
     function
 }
 
+fn fake_slow_path(address: u64) -> Option<crate::snapshot::SlowPath> {
+    Some(crate::snapshot::SlowPath {
+        symbol: "fake_slow_path",
+        address,
+    })
+}
+
 fn runtime() -> RuntimeInfo {
-    let mut slow_paths = vec![0; NUM_OPCODES as usize];
-    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = address;
+    let mut slow_paths = vec![None; NUM_OPCODES as usize];
+    let mut set = |opcode: OpCode, address: u64| slow_paths[opcode as usize] = fake_slow_path(address);
     set(OpCode::Add, add_values as *const () as u64);
     set(OpCode::AddRhsInt32, add_values as *const () as u64);
     set(OpCode::Exp, add_values as *const () as u64);
@@ -659,10 +674,10 @@ fn runtime() -> RuntimeInfo {
         jit_call: jit_call as *const () as u64,
         jit_exit: jit_exit as *const () as u64,
         to_boolean: to_boolean as *const () as u64,
+        strictly_equals: strictly_equals as *const () as u64,
         create_arguments: create_arguments as *const () as u64,
         call_forwarding_arguments: call_forwarding_arguments as *const () as u64,
         finish_direct_call: direct_calls::finish_direct_call as *const () as u64,
-        no_yield_continuation: u32::MAX,
         heap_region_offset_mask: (1 << 48) - 1,
         primitive_storage_cage_base: PRIMITIVE_STORAGE_CAGE_BASE,
         shifted_is_cell_pattern: 0xFFF8 << 48,
@@ -946,7 +961,7 @@ impl Machine {
 
     #[cfg(target_arch = "x86_64")]
     fn run(&mut self, snapshot: &Snapshot, compiled: &CompiledCode) -> JitResult {
-        self.run_at(snapshot, compiled, compiled.entry_offset)
+        self.run_at(snapshot, compiled, 0)
     }
 
     /// Runs the code from `offset` on, like the entry point.
@@ -1385,10 +1400,9 @@ mod execution {
                 Instruction::Mov { dst: l(0), src: c(0) },
                 Instruction::Mov { dst: r(6), src: c(0) },
                 Instruction::Jump { target: label(11) },
-                Instruction::JumpIf {
+                Instruction::JumpFalse {
                     condition: a(0),
-                    true_target: label(5),
-                    false_target: label(10),
+                    target: label(10),
                 },
                 Instruction::Mov { dst: r(5), src: c(0) },
                 add(l(0), l(0), r(5)),
@@ -1453,10 +1467,9 @@ mod execution {
     fn truthiness_branches_use_the_fast_paths_and_the_helper() {
         let program = assemble(|label| {
             vec![
-                Instruction::JumpIf {
+                Instruction::JumpFalse {
                     condition: a(0),
-                    true_target: label(1),
-                    false_target: label(2),
+                    target: label(2),
                 },
                 Instruction::Return { value: c(1) },
                 Instruction::Return { value: c(0) },
@@ -1977,17 +1990,6 @@ mod execution {
                     return ReferenceEnd::Returned(if value == value::EMPTY { value::UNDEFINED } else { value });
                 }
                 Instruction::Jump { target } => next_pc = target.0,
-                Instruction::JumpIf {
-                    condition,
-                    true_target,
-                    false_target,
-                } => {
-                    next_pc = if truthy(read(&slots, condition)) {
-                        true_target.0
-                    } else {
-                        false_target.0
-                    };
-                }
                 Instruction::JumpTrue { condition, target } => {
                     if truthy(read(&slots, condition)) {
                         next_pc = target.0;
@@ -2342,10 +2344,9 @@ fn jumps_skip_blocks_that_only_jump_on() {
     // The builder splits the edges of a truthiness branch into blocks of their own, which only jump on.
     let program = assemble(|label| {
         vec![
-            Instruction::JumpIf {
+            Instruction::JumpFalse {
                 condition: a(0),
-                true_target: label(1),
-                false_target: label(2),
+                target: label(2),
             },
             Instruction::Return { value: c(1) },
             Instruction::Return { value: c(0) },
@@ -2467,10 +2468,9 @@ fn aarch64_code_disassembles() {
                 element_count: 2,
                 elements: crate::test_zone().alloc_slice_copy(&[l(0), a(0)]),
             },
-            Instruction::JumpIf {
+            Instruction::JumpFalse {
                 condition: r(6),
-                true_target: label(5),
-                false_target: label(6),
+                target: label(6),
             },
             Instruction::Jump { target: label(2) },
             Instruction::Return { value: l(0) },
@@ -2534,7 +2534,7 @@ fn aarch64_code_disassembles() {
         assert!(dump.contains("Exit NoFeedback [fs"), "{dump}");
         assert!(dump.contains("exit #0 (NoFeedback) of v"), "{dump}");
         assert!(dump.contains("exit stub (shared by all exits):\n"), "{dump}");
-        assert!(dump.contains("; asm_slow_path_jump_less_than_values\n"), "{dump}");
+        assert!(dump.contains("; fake_slow_path\n"), "{dump}");
         assert!(dump.contains("; libjs_jit_exit\n"), "{dump}");
         assert!(dump.contains("leave stub (shared by all leaves):\n"), "{dump}");
         assert!(
@@ -2608,6 +2608,7 @@ fn slow_paths_save_no_more_registers_than_the_saves_area_holds() {
         let words = slow_path_calls::slow_path_saved_registers::<M>().len();
         for register in target_registers::<M>().0.allocatable_gprs.iter() {
             let allocation = crate::regalloc::NodeAllocation {
+                live_gprs: crate::asm::GprSet::EMPTY,
                 moves_before: &[],
                 inputs: &[Location::Register(register)],
                 temps: &[],
@@ -3513,9 +3514,7 @@ mod virtual_arguments {
                 Instruction::Enter,
                 Instruction::CreateArguments {
                     dst: Some(l(0)),
-                    kind: 1,
-                    is_immutable: false,
-                    creates_parameter_bindings: false,
+                    kind: libjs_abi::ArgumentsKind::Unmapped as u8,
                 },
                 Instruction::GetLength {
                     keyed_feedback: 0,
@@ -3795,13 +3794,37 @@ mod direct_calls {
     }
 
     fn compile_caller(target: DirectCallTarget) -> (Snapshot, CompiledCode) {
-        compile_program_with(&caller(), caller_layout(), &[], |snapshot| {
+        compile_direct_call(&caller(), target)
+    }
+
+    fn compile_direct_call(program: &Program, target: DirectCallTarget) -> (Snapshot, CompiledCode) {
+        compile_program_with(program, caller_layout(), &[], |snapshot| {
             snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
                 target: Some(target.function.function),
                 direct_call: Some(target),
                 ..CallFeedbackSnapshot::default()
             }]);
         })
+    }
+
+    #[test]
+    fn direct_call_fallbacks_keep_the_callers_live_values() {
+        let callee = Callee::new();
+        let program = assemble(|_| {
+            vec![
+                Instruction::Enter,
+                Instruction::Mov {
+                    dst: l(0),
+                    src: argument(1),
+                },
+                call(r(5), argument(0), argument(2), vec![argument(1), c(1)]),
+                Instruction::Return { value: l(0) },
+            ]
+        });
+        let (_, compiled) = compile_direct_call(&program, callee.target(true, false));
+        assert!(compiled.artifact().sites().any(|site| {
+            site.kind() == SiteKind::Leave && site.frame(0).values().any(|(slot, _)| slot == l(0).raw())
+        }));
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -4015,9 +4038,14 @@ mod direct_calls {
                 let template = |snapshot: &mut Snapshot| crate::snapshot::EnvironmentTemplateSnapshot {
                     allocator,
                     cell_size: 14 * 8,
-                    words: snapshot.add(&(0..12).map(|index| 0x1000 + index).collect::<Vec<_>>()),
+                    words: snapshot.add(
+                        &(0..12)
+                            .map(|index| 0x1000 + index)
+                            .chain([value::EMPTY, value::UNDEFINED])
+                            .collect::<Vec<_>>(),
+                    ),
                     slots: crate::snapshot::List::default(),
-                    inline_binding_values: true,
+                    inline_values_offset: 96,
                     binding_values_offset: 48,
                     binds_this: true,
                     this_value_offset: 72,
@@ -4086,6 +4114,7 @@ mod direct_calls {
                 expected[6] = address + 96;
                 expected[9] = value::TRUE;
                 assert_eq!(cell[..12], expected[..]);
+                assert_eq!(&cell[12..14], &[value::EMPTY, value::UNDEFINED]);
                 assert_eq!(heap, [100 + 112, 10_000, 1000 + 112]);
                 if free_cell == FreeCell::InList {
                     assert_eq!(free_list[0], block.address(), "the end of the free list");
@@ -4492,7 +4521,7 @@ mod direct_calls {
                 let mut template = vec![
                     6,
                     64,
-                    if case.inline { 48 } else { 0 },
+                    if case.inline { 48 | (0b110u64 << 32) } else { 0 }, // Empty, undefined, end.
                     u64::from(case.binds_this),
                     u64::from(case.function_fields),
                 ];
@@ -4518,6 +4547,7 @@ mod direct_calls {
                     layout.call_environment_template_binding_values_offset = 16;
                     layout.call_environment_template_binds_this = 24;
                     layout.call_environment_template_has_function_fields = 32;
+                    layout.call_environment_template_initial_values = 20;
                     layout.call_environment_template_words = 40;
                     layout.function_environment_words = 6;
                     layout.declarative_environment_words = 4;
@@ -4584,6 +4614,9 @@ mod direct_calls {
                 assert_eq!(frame[120 / 8], this, "this");
                 assert_eq!(&cell[..2], &[0x1000, 0x1001]);
                 assert_eq!(cell[2], if in_cell { address + 48 } else { 0 });
+                if in_cell {
+                    assert_eq!(&cell[6..8], &[value::EMPTY, value::UNDEFINED]);
+                }
                 assert_eq!(cell[3] as u32, FUNCTION_WORDS[0] as u32, "compressed outer environment");
                 assert_eq!(
                     cell[4] as u32,
@@ -4675,10 +4708,33 @@ mod direct_calls {
             }
         }
 
+        /// `fake_native()` as a raw native function that gives its result through a pointer, by the C calling
+        /// convention of the host.
+        extern "C" fn fake_native_through_pointer(result: *mut JitResult, vm: *mut u64) {
+            // SAFETY: The caller passes room for the result.
+            unsafe { result.write(fake_native(vm)) };
+        }
+
         #[test]
         fn dynamic_calls_call_raw_native_functions_in_their_frame() {
+            use crate::snapshot::RawNativeResult;
+
             const RAW_NATIVE_FLAG: u16 = 1 << 7;
-            for through_call in [false, true] {
+            let cases = [false, true].into_iter().flat_map(|through_call| {
+                [
+                    (
+                        through_call,
+                        RawNativeResult::Registers,
+                        fake_native as *const () as u64,
+                    ),
+                    (
+                        through_call,
+                        RawNativeResult::Memory,
+                        fake_native_through_pointer as *const () as u64,
+                    ),
+                ]
+            });
+            for (through_call, raw_native_result, native_entry) in cases {
                 let mut callee = DynamicCallee::new(0, 0);
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
                 let shape = fake_heap::cell(&[fake_heap::compressed(realm)]);
@@ -4688,7 +4744,7 @@ mod direct_calls {
                     u64::from(RAW_NATIVE_FLAG),
                     0x1_0001,
                 ]);
-                let table = vec![0, 0, fake_native as *const () as u64, 0];
+                let table = vec![0, 0, native_entry, 0];
                 let native_value = (u64::from(value::OBJECT_TAG) << 48) | native.as_ptr() as u64;
                 let call_function = fake_heap::object_value(call_function_cell());
                 // `a0.call(a2, a1, 10)`: with Function.prototype.call in a0,
@@ -4701,6 +4757,7 @@ mod direct_calls {
                 let (snapshot, compiled) = compile_program_with(&caller(), caller_layout(), &[], |snapshot| {
                     dynamic_runtime(&mut snapshot.runtime, &callee);
                     snapshot.runtime.raw_native_exception = 1;
+                    snapshot.runtime.raw_native_result = raw_native_result;
                     let layout = &mut snapshot.runtime.dynamic_calls;
                     layout.object_flag_is_raw_native_function = RAW_NATIVE_FLAG;
                     layout.raw_native_function_index = 16;
